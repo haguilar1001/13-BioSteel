@@ -293,7 +293,7 @@ function construirNanMeses(filas: FilaVenta[]): Map<string, Set<string>> {
 /**
  * Corre el motor de NC y pre-agrega la venta NETA por línea×mes y cliente×mes.
  * `venta neta = Σ(Valor subtotal local) − Σ(NOTA_CREDITO)` (NC sólo en FET).
- * Solo cuentan los documentos de VENTA (FET + NAN, ver esDocumentoVenta): un
+ * Solo cuentan los documentos de VENTA (FET + NAN + NDC, ver esDocumentoVenta): un
  * pedido u otro prefijo que haya quedado en VentaDoc de una carga vieja se
  * ignora, igual que en el Power BI (su consulta es de facturas).
  */

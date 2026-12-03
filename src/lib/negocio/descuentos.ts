@@ -96,7 +96,7 @@ export async function descuentosPorCliente(anio: number, meses?: number[]): Prom
 
   for (const r of rows) {
     if (acota && !acota.has(r.mes)) continue;
-    if (!esDocumentoVenta(r.tipo)) continue; // solo facturas (FET) y notas crédito (NAN), como PBI
+    if (!esDocumentoVenta(r.tipo)) continue; // facturas (FET) y notas crédito (NAN/NDC)
     renglones++;
     const descuento = notaCredito(r, ctx);
     // Un FET elegible a descuento pero sin ninguna de las columnas de matching

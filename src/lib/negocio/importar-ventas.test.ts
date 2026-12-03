@@ -107,6 +107,31 @@ describe("agregarVentas — normaliza la lista de precios (código → nombre)",
   });
 });
 
+// Las NDC (notas crédito de descuento, usadas hasta octubre 2025) SON venta: su
+// valor —negativo en el reporte— resta de la venta neta, igual que las NAN.
+// Antes se ignoraban (TIPOS_VENTA sin NDC) y los meses de 2025 salían en bruto.
+describe("agregarVentas — las NDC netean la venta", () => {
+  const base = (over: Partial<FilaVenta>): FilaVenta => ({
+    nro: "FET-1", tipo: "FET", aprobada: true, ms: Date.UTC(2025, 5, 10),
+    anio: 2025, mes: 6, ips: null, suc: "", bod: "", notas: "", conv: "", proc: "", linea: "2011 - FIJACIÓN EXTERNA",
+    subtotal: 1000, costo: 0, cliente: "CLINICA X", nit: "900", marca: "(sin marca)",
+    referencia: "R1", cantidad: 1, lista: "",
+    ...over,
+  });
+
+  it("una NDC con valor negativo resta del neto del año", () => {
+    const filas = [base({ nro: "FET-1", subtotal: 1000 }), base({ nro: "NDC-1", tipo: "NDC", subtotal: -300 })];
+    const agg = agregarVentas(filas, [], new Set());
+    assert.equal(agg.netoPorAnio.get(2025), 700);
+  });
+
+  it("a la NDC no se le calcula nota crédito paramétrica (solo FET): netea su valor crudo", () => {
+    const filas = [base({ nro: "NDC-9", tipo: "NDC", subtotal: -500 })];
+    const agg = agregarVentas(filas, [], new Set());
+    assert.equal(agg.netoPorAnio.get(2025), -500);
+  });
+});
+
 describe("mapaInstalacionPorBodega + resolverInstalacion", () => {
   const catalogo = [
     { descripcion: "BODEGA CAMPBELL", instalacion: 101 },
