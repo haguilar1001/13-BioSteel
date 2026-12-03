@@ -7,7 +7,6 @@ const ITEMS = [
   { href: "/facturacion", label: "Pendientes" },
   { href: "/facturacion/usuarios", label: "Por Usuario" },
   { href: "/facturacion/anuladas", label: "Anuladas" },
-  { href: "/facturacion/gastos", label: "Gastos" },
 ];
 
 export default async function FacturacionLayout({ children }: { children: React.ReactNode }) {

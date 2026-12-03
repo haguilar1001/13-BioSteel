@@ -54,6 +54,7 @@ export const MENU_BASE: MenuGrupoDef[] = [
   ] },
   { id: "analisis", label: "Análisis", icon: "📊", items: [
     { href: "/indicadores", label: "📈 Indicadores Financieros", permiso: "cxp.view" },
+    { href: "/indicadores/facturacion", label: "🧾 Indicadores de Facturación", permiso: "cxp.view" },
     { href: "/indicadores/compras", label: "📐 Indicadores de Compras", permiso: "cxp.view" },
     { href: "/indicadores/almacen", label: "📦 Indicadores de Almacén", permiso: "recepcion.view" },
     { href: "/balance", label: "📊 Balance", permiso: "cxp.view", seccion: "Estados Financieros" },

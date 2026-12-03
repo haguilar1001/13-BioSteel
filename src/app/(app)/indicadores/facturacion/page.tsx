@@ -1,4 +1,4 @@
-// Gastos: indicadores mensuales (según medidas DAX):
+// Indicadores de Facturación: indicadores mensuales (según medidas DAX):
 //  · VR facturado / VR gastos
 //  · Tiempo de facturación 0–5 días
 //  · Facturas anuladas
@@ -20,7 +20,7 @@ function marca(ok: boolean) {
   return <span style={{ color: ok ? "var(--ok)" : "var(--bad)", fontWeight: 700 }}>{ok ? " ✔" : " ✘"}</span>;
 }
 
-export default async function GastosPage({ searchParams }: { searchParams: Promise<{ anio?: string }> }) {
+export default async function IndicadoresFacturacionPage({ searchParams }: { searchParams: Promise<{ anio?: string }> }) {
   await requirePermiso("cxp.view");
   const sp = await searchParams;
   const anios = await aniosFacturacion();
@@ -48,7 +48,7 @@ export default async function GastosPage({ searchParams }: { searchParams: Promi
     <>
       <div className="card" style={{ marginBottom: 12 }}>
         <div className="card-body" style={{ paddingBottom: 12, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-          <div className="eyebrow" style={{ fontSize: 15 }}>Indicadores de gastos · {anio}</div>
+          <div className="eyebrow" style={{ fontSize: 15 }}>Indicadores de facturación · {anio}</div>
           <FiltroAuto className="toolbar">
             <label className="flag" style={{ alignSelf: "center" }}>Año:</label>
             <select name="anio" defaultValue={anio} className="select">{anios.map((a) => <option key={a} value={a}>{a}</option>)}</select>
