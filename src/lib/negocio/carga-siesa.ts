@@ -113,7 +113,7 @@ export async function procesarCarga(archivos: ArchivoEntrada[], origenIp?: strin
   for (const a of archivos) {
     try {
       if (a.clave === "ventas") {
-        const { filas, sinFecha, hoja, columnasNCfaltan } = leerRenglones(a.buffer);
+        const { filas, sinFecha, hoja, columnasNCfaltan, correcciones } = leerRenglones(a.buffer);
         // Puerta de las columnas de NC: sin ellas la nota crédito sale 0 y el
         // neto se infla. Se pregunta antes de escribir porque la carga no falla
         // sola — el reporte "por ítem" de SIESA no trae estas columnas.
@@ -137,7 +137,8 @@ export async function procesarCarga(archivos: ArchivoEntrada[], origenIp?: strin
           );
         }
         const { cargadas, estrategia } = await persistirVentas(filas);
-        res.datasets[a.clave] = { titulo: titulo(a.clave), archivo: a.nombre, hoja, filas: filas.length, cargadas, omitidas: sinFecha, estrategia };
+        const nota = correcciones.length ? ` · ⚠️ ${correcciones.join(" ")}` : "";
+        res.datasets[a.clave] = { titulo: titulo(a.clave), archivo: a.nombre, hoja, filas: filas.length, cargadas, omitidas: sinFecha, estrategia: estrategia + nota };
         continue;
       }
       const parsed = parseDataset(a.clave, a.buffer);
