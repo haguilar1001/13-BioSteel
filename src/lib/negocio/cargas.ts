@@ -14,6 +14,7 @@ import { Prisma } from "@prisma/client";
 import type { PermisoClave } from "@/lib/rbac/permissions";
 import { procesarCarga, type ResultadoDataset, type DatasetKey } from "./carga-siesa";
 import { parsePygExcel, persistirPyg } from "./importar-pyg-excel";
+import { parseBalanceExcel, persistirBalanceConsolidado } from "./importar-balance-excel";
 import { sincronizarFlujoDesdeBuffer } from "./sync-flujo";
 import { parsePresupuesto, persistirPresupuesto } from "./importar-presupuesto";
 import {
@@ -108,18 +109,33 @@ export const CARGAS: CargaDef[] = [
     procesar: (b, n, ip) => procesarSiesa("anuladas", "Facturas Anuladas", b, n, ip),
   },
   {
-    clave: "pyg", titulo: "Estado de Resultados", grupo: "Financiero", permiso: "carga.pyg",
-    archivoSugerido: "E.R. Consolidado 2026.xlsx",
+    // Un solo libro de "Estados Financieros Consolidado" trae AMBOS estados:
+    // · las hojas-mes (ENERO…) alimentan el PyG → EstadoResultados
+    // · la hoja "CONSOLIDADO BALANCE" alimenta el Balance → BalanceConsolidado
+    // Por eso una misma carga actualiza los dos. El Balance es opcional: si el
+    // libro no trae esa hoja, se importa solo el PyG (compatibilidad hacia atrás).
+    clave: "pyg", titulo: "Estados Financieros (PyG + Balance)", grupo: "Financiero", permiso: "carga.pyg",
+    archivoSugerido: "Estados Financieros Consolidado 2026 BioSteel.xlsx",
     async procesar(buffer, nombre) {
       const anio = new Date().getFullYear();
       const { hoja, meses, omitidas } = parsePygExcel(buffer);
       if (!meses.length) throw new Error("No se encontró ninguna hoja-mes válida (ENERO…DICIEMBRE) con los totales del Estado de Resultados.");
       const cargadas = await persistirPyg(prisma, Prisma, anio, meses);
       const etiquetaMeses = meses.map((m) => m.mes).sort((a, b) => a - b);
+
+      // Balance (hoja "CONSOLIDADO BALANCE"), si el libro la trae.
+      const bal = parseBalanceExcel(buffer);
+      let balMsg = " · sin hoja CONSOLIDADO BALANCE (solo PyG)";
+      let balCargadas = 0;
+      if (bal.meses.length) {
+        balCargadas = await persistirBalanceConsolidado(prisma, Prisma, bal.anio ?? anio, bal.meses);
+        balMsg = ` · Balance: ${balCargadas} mes(es) [${bal.meses.map((m) => m.mes).join(", ")}]`;
+      }
+
       return {
-        titulo: "Estado de Resultados", archivo: nombre, hoja,
-        filas: meses.length, cargadas, omitidas,
-        estrategia: `upsert ${anio}: ${cargadas} mes(es) [${etiquetaMeses.join(", ")}] agregados/actualizados`,
+        titulo: "Estados Financieros (PyG + Balance)", archivo: nombre, hoja: bal.meses.length ? `${hoja} + ${bal.hoja}` : hoja,
+        filas: meses.length + bal.meses.length, cargadas: cargadas + balCargadas, omitidas,
+        estrategia: `upsert ${anio} · PyG: ${cargadas} mes(es) [${etiquetaMeses.join(", ")}]${balMsg}`,
       };
     },
   },

@@ -800,6 +800,29 @@ model EstadoResultados {
   @@index([anio, mes])
 }
 
+// Balance (Estado de Situación Financiera) CONSOLIDADO, mes a mes.
+// Fuente: hoja "CONSOLIDADO BALANCE" del libro de Estados Financieros
+// (el mismo que trae el PyG). Ver importar-balance-excel.ts.
+model BalanceConsolidado {
+  id                Int      @id @default(autoincrement())
+  anio              Int
+  mes               Int // 1–12 (saldo al cierre del mes, no acumulado)
+  totalActivo       Decimal  @db.Decimal(18, 2)
+  activoCorriente   Decimal  @db.Decimal(18, 2)
+  activoNoCorriente Decimal  @db.Decimal(18, 2)
+  totalPasivo       Decimal  @db.Decimal(18, 2)
+  pasivoCorriente   Decimal  @db.Decimal(18, 2)
+  pasivoNoCorriente Decimal  @db.Decimal(18, 2)
+  totalPatrimonio   Decimal  @db.Decimal(18, 2)
+  utilidadEjercicio Decimal  @db.Decimal(18, 2)
+  detalle           Json // { activo: Linea[], pasivo: Linea[], patrimonio: Linea[] } · Linea = { cuenta, valor, total? }
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([anio, mes])
+  @@index([anio, mes])
+}
+
 // =============== 11. INVENTARIO DE EQUIPOS ===============
 // Equipo (padre) = conjunto físico ubicado en una sede (ej. "Stryker Sistem 8").
 // Agrupa sus ítems/accesorios (hijos). El estado se lleva a nivel de ítem

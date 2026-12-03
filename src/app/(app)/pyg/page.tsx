@@ -10,6 +10,7 @@ import { listarPyg, acumuladoPyg, type PygMes } from "@/lib/negocio/pyg";
 import { analizarPyg, type Conclusion, type Tono } from "@/lib/negocio/pyg-analisis";
 import { MESES_LABEL } from "@/lib/negocio/flujo";
 import { Sparkline } from "../_components/charts/Sparkline";
+import { EstadosFinNav } from "../_components/EstadosFinNav";
 
 const ANIO = 2026;
 const TONO_TAG: Record<Tono, string> = { ok: "t-ok", warn: "t-w1", bad: "t-bad", info: "t-blue" };
@@ -48,6 +49,7 @@ export default async function PygPage({
             <h1>Estado de Resultados (PyG)</h1>
           </div>
         </div>
+        <EstadosFinNav />
         <div className="card"><div className="card-body">
           <div className="empty">
             Aún no hay Estados de Resultados cargados. Corre <code>npm run db:pyg</code> para importar los PDF mensuales.
@@ -114,6 +116,8 @@ export default async function PygPage({
           <p>{acc.meses} mes{acc.meses === 1 ? "" : "es"} · {MESES_LABEL[meses[0]!.mes]}–{MESES_LABEL[meses[meses.length - 1]!.mes]} {ANIO}</p>
         </div>
       </div>
+
+      <EstadosFinNav />
 
       {/* KPIs acumulados — título, valor y mini-gráfico centrados. */}
       <div className="kpis" style={{ marginBottom: 12 }}>
