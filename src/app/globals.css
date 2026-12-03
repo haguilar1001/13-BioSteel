@@ -320,6 +320,122 @@ h1, h2, h3 { margin: 0; }
 .subnav a:hover { color: var(--ink); }
 .subnav a.active { color: var(--brand); border-bottom-color: var(--brand); }
 
+/* ===================== BARRA LATERAL (SideNav) =====================
+   Estilo Ranch Texas con la marca azul de BioSteel: fija a la izquierda,
+   colapsable a solo iconos, menú por niveles y, en celular, un cajón. */
+.sidebar {
+  position: fixed; inset: 0 auto 0 0; width: 236px; z-index: 40;
+  background: var(--brand); color: #fff; display: flex;
+  transition: width .18s ease; box-shadow: 1px 0 0 rgba(0,0,0,.06);
+}
+.sidebar.colapsado { width: 62px; }
+.side-inner { display: flex; flex-direction: column; width: 100%; height: 100%; }
+
+.side-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  height: 52px; padding: 8px 10px; flex: 0 0 auto;
+  border-bottom: 1px solid rgba(255,255,255,.12);
+}
+.side-head.angosto { justify-content: center; padding: 8px 0; }
+.side-logo { display: flex; align-items: center; background: #fff; border-radius: 9px; padding: 4px 8px; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+.side-logo img { height: 30px; width: auto; display: block; object-fit: contain; }
+.side-colapsar, .side-x {
+  display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px;
+  background: transparent; border: 0; color: rgba(255,255,255,.7); font-size: 16px;
+  cursor: pointer; font-family: inherit; line-height: 1;
+}
+.side-colapsar:hover, .side-x:hover { background: rgba(255,255,255,.14); color: #fff; }
+
+.side-nav { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; padding: 8px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.3) transparent; }
+.side-nav::-webkit-scrollbar { width: 6px; }
+.side-nav::-webkit-scrollbar-thumb { background: rgba(255,255,255,.25); border-radius: 3px; }
+
+/* Nivel 1: grupos */
+.side-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 11px; margin-bottom: 2px; border-radius: 10px; border: 1px solid transparent;
+  background: transparent; color: rgba(255,255,255,.86); font-family: inherit;
+  font-size: 13px; font-weight: 700; text-align: left; cursor: pointer; text-decoration: none;
+  transition: background .12s, color .12s;
+}
+.side-item:hover { background: rgba(255,255,255,.14); color: #fff; }
+.side-item.on { background: #fff; color: var(--brand); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+.side-item.angosto { justify-content: center; padding: 9px 0; }
+.side-item.angosto.on { background: rgba(255,255,255,.18); color: #fff; box-shadow: none; outline: 2px solid rgba(255,255,255,.5); outline-offset: -2px; }
+.side-ico { font-size: 16px; line-height: 1; width: 22px; text-align: center; flex: 0 0 auto; }
+.side-item-nom { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-chev { opacity: .5; font-size: 15px; }
+
+/* Nivel 2: opciones del grupo */
+.side-volver {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px; margin-bottom: 6px;
+  border: 0; border-radius: 8px; background: transparent; color: rgba(255,255,255,.65);
+  font-family: inherit; font-size: 11px; font-weight: 800; letter-spacing: .06em;
+  text-transform: uppercase; cursor: pointer;
+}
+.side-volver:hover { background: rgba(255,255,255,.14); color: #fff; }
+.side-volver span { font-size: 15px; }
+.side-grupo-cab { display: flex; align-items: center; gap: 10px; padding: 9px 11px; margin-bottom: 6px; border-radius: 10px; background: rgba(255,255,255,.12); }
+.side-grupo-nom { font-size: 13px; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; }
+.side-sub { margin-top: 8px; }
+.side-sub-tit { margin: 0 0 2px; padding: 0 11px; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,.45); }
+.side-link {
+  display: flex; align-items: center; gap: 8px; padding: 8px 11px; margin-bottom: 1px;
+  border-radius: 9px; color: rgba(255,255,255,.82); font-size: 13px; font-weight: 600;
+  text-decoration: none; transition: background .12s, color .12s;
+}
+.side-link:hover { background: rgba(255,255,255,.14); color: #fff; }
+.side-link.on { background: #fff; color: var(--brand); font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+.side-link-tx { line-height: 1.25; }
+
+/* Pie: quién eres + configuración + salir */
+.side-foot { flex: 0 0 auto; border-top: 1px solid rgba(255,255,255,.12); padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+.side-foot.angosto { align-items: center; }
+.side-user { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.side-avatar {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 50%; background: var(--brand-2);
+  display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff;
+  border: 1.5px solid rgba(255,255,255,.4);
+}
+.side-user-tx { min-width: 0; line-height: 1.2; }
+.side-user-nom { display: block; font-size: 12.5px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-user-rol { display: block; font-size: 11px; color: rgba(255,255,255,.55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-acciones { display: flex; align-items: center; gap: 8px; }
+.side-foot.angosto .side-acciones { flex-direction: column; }
+/* El menú de ⚙️ en el pie abre HACIA ARRIBA, no hacia abajo (quedaría fuera). */
+.side-foot .cfg-menu { top: auto; bottom: calc(100% + 8px); left: 0; right: auto; }
+
+/* Transición entre niveles del menú */
+@keyframes side-der { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
+@keyframes side-izq { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
+.menu-entra-der { animation: side-der .16s ease; }
+.menu-entra-izq { animation: side-izq .16s ease; }
+
+/* Contenido desplazado por la barra */
+.app-main { margin-left: 236px; transition: margin-left .18s ease; }
+.app-main.colapsado { margin-left: 62px; }
+
+/* Celular: barra superior + cajón (la barra fija se oculta) */
+.topbar-mobile { display: none; }
+.drawer-overlay { position: fixed; inset: 0; z-index: 50; }
+.drawer-fondo { position: absolute; inset: 0; background: rgba(0,0,0,.45); }
+.drawer { position: absolute; inset: 0 auto 0 0; width: 284px; max-width: 85vw; background: var(--brand); color: #fff; box-shadow: 0 10px 40px rgba(0,0,0,.4); }
+
+@media (max-width: 900px) {
+  .sidebar { display: none; }
+  .app-main, .app-main.colapsado { margin-left: 0; }
+  .topbar-mobile {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    position: sticky; top: 0; z-index: 30; background: var(--brand); padding: 8px 12px;
+  }
+  .topbar-mobile .side-logo img { height: 30px; }
+  .topbar-burger {
+    display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px;
+    background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.25); color: #fff;
+    font-size: 20px; cursor: pointer; line-height: 1;
+  }
+}
+
 /* Contenido */
 .wrap { max-width: 1440px; margin: 0 auto; padding: 18px 16px 48px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
@@ -516,10 +632,12 @@ td.r, th.r { text-align: right; }
    ========================================================== */
 @media print {
   /* Marco de la app y controles fuera del PDF */
-  .appbar, .nav-grupos, .nav-menu, .subnav, .toolbar, .buscador, .no-print,
+  .appbar, .sidebar, .topbar-mobile, .drawer-overlay, .nav-grupos, .nav-menu,
+  .subnav, .toolbar, .buscador, .no-print,
   .hact, .ord, .icon-btn, .cfg-menu, .logout { display: none !important; }
 
   html, body { background: #fff !important; }
+  .app-main, .app-main.colapsado { margin-left: 0 !important; }
   .wrap { max-width: none !important; margin: 0 !important; padding: 0 !important; }
   .card { box-shadow: none !important; border: 1px solid #d8e2ef !important; margin: 0 0 10px !important; break-inside: avoid; }
   .page-head { margin-bottom: 8px !important; }
