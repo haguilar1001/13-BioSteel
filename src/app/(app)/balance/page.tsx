@@ -61,6 +61,10 @@ export default async function BalancePage({
   const mesesSel = meses.filter((m) => seleccion.includes(m.mes));
   const vertical = sp.vista === "vertical";
   const ultimo = meses[meses.length - 1]!;
+  // "Acumulado" de un balance = saldo AL CIERRE (el del último mes del período
+  // seleccionado). No se suman los meses: los saldos ya son acumulativos por
+  // naturaleza y sumarlos no tendría sentido contable.
+  const ultimoSel = mesesSel[mesesSel.length - 1]!;
 
   // Href de los controles (conserva vista/meses).
   const qs = (mm: number[], v: boolean) => {
@@ -157,6 +161,7 @@ export default async function BalancePage({
               <tr>
                 <th style={{ minWidth: 240 }}>Concepto</th>
                 {mesesSel.map((m) => <th key={m.mes} className="r">{MESES_LABEL[m.mes]}</th>)}
+                <th className="r" style={{ background: "var(--brand-tint)" }} title={`Saldo al cierre de ${MESES_LABEL[ultimoSel.mes]} ${ANIO}`}>Acumulado</th>
               </tr>
             </thead>
             <tbody>
@@ -165,9 +170,11 @@ export default async function BalancePage({
                 return (
                   <Fragment key={clave}>
                     <tr className="fila-total" style={{ background: "var(--brand-tint)" }}>
-                      <td style={{ fontWeight: 900, letterSpacing: ".04em" }} colSpan={1 + mesesSel.length}>{titulo}</td>
+                      <td style={{ fontWeight: 900, letterSpacing: ".04em" }} colSpan={2 + mesesSel.length}>{titulo}</td>
                     </tr>
-                    {lineas.map((ln, idx) => (
+                    {lineas.map((ln, idx) => {
+                      const vAcc = valorEn(ultimoSel, clave, idx);
+                      return (
                       <tr key={`${clave}-${idx}`} className={ln.total ? "fila-total" : undefined}>
                         <td style={{ fontWeight: ln.total ? 800 : 500, paddingLeft: ln.total ? 10 : 20 }}>{ln.cuenta}</td>
                         {mesesSel.map((m) => {
@@ -178,8 +185,12 @@ export default async function BalancePage({
                             </td>
                           );
                         })}
+                        <td className="r num" style={{ background: "var(--brand-tint)", fontWeight: ln.total ? 800 : 700, color: vAcc < 0 ? "var(--egreso)" : undefined }}>
+                          {vertical ? vpct(vAcc, ultimoSel.totalActivo) : formatCOP(vAcc)}
+                        </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </Fragment>
                 );
               })}
