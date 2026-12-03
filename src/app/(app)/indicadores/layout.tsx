@@ -6,6 +6,7 @@ import { SubNav } from "../_components/SubNav";
 
 const ITEMS = [
   { href: "/indicadores", label: "Financieros" },
+  { href: "/indicadores/facturacion", label: "Facturación" },
   { href: "/indicadores/compras", label: "Compras" },
   { href: "/indicadores/almacen", label: "Almacén" },
 ];
