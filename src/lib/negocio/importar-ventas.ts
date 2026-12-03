@@ -114,6 +114,27 @@ export function parseFechaMDY(v: unknown): { ms: number; anio: number; mes: numb
   return { ms: Date.UTC(y, mes - 1, dia), anio: y, mes };
 }
 
+/**
+ * Fecha tolerante: acepta el texto M/D/AA de siempre y TAMBIÉN un número de
+ * serie de Excel (p. ej. 46358 = 2/12/2026). A veces el reporte de SIESA saca
+ * la columna de fecha sin formato y la celda llega como número puro; el texto
+ * M/D/AA no la reconoce y la carga quedaba en cero. El rango 20000–80000
+ * cubre ~1954–2119, así que no confunde un código o un documento con una fecha.
+ */
+export function parseFecha(v: unknown): { ms: number; anio: number; mes: number; serial: boolean } | null {
+  const t = parseFechaMDY(v);
+  if (t) return { ...t, serial: false };
+  const s = String(v ?? "").trim();
+  const n = typeof v === "number" ? v : /^\d{4,6}(\.\d+)?$/.test(s) ? Number(s) : NaN;
+  if (Number.isFinite(n) && n > 20000 && n < 80000) {
+    const d = XLSX.SSF.parse_date_code(n);
+    if (d && d.y >= 2000 && d.m >= 1 && d.m <= 12 && d.d >= 1 && d.d <= 31) {
+      return { ms: Date.UTC(d.y, d.m - 1, d.d), anio: d.y, mes: d.m, serial: true };
+    }
+  }
+  return null;
+}
+
 export interface RenglonesLeidos {
   filas: FilaVenta[];
   sinFecha: number;
@@ -121,6 +142,10 @@ export interface RenglonesLeidos {
   /** Columnas que el motor de notas crédito necesita y el archivo NO trae.
    *  Si llega con algo, la NC de esos renglones no se calcula y el neto se infla. */
   columnasNCfaltan: string[];
+  /** Correcciones automáticas aplicadas al leer un archivo mal exportado
+   *  (columnas Fecha/Estado intercambiadas, fecha como número…). Se avisan en
+   *  el reporte de carga para que no pasen en silencio. */
+  correcciones: string[];
 }
 
 /** Lee el workbook (primera hoja) y devuelve los renglones normalizados. */
@@ -165,20 +190,46 @@ export function leerRenglones(buffer: Buffer | ArrayBuffer): RenglonesLeidos {
     ["Factura base devolución", C.fbd],
   ] as [string, number][]).filter(([, i]) => i < 0).map(([n]) => n);
   const up = (v: unknown) => (v == null ? "" : String(v).toUpperCase());
+  const correcciones: string[] = [];
+
+  // Robustez ante exports de SIESA mal armados: a veces salen las columnas
+  // "Fecha" y "Estado" con los datos cruzados (la fecha bajo "Estado" y el
+  // estado bajo "Fecha"). Se muestrea el archivo: si la columna "Fecha" no trae
+  // NINGUNA fecha pero la de "Estado" sí, se leen cruzadas y se avisa.
+  let ixFecha = C.fecha, ixEst = C.est;
+  {
+    let okFecha = 0, okEst = 0, vistos = 0;
+    for (let i = 1; i < aoa.length && vistos < 400; i++) {
+      const r = aoa[i] as unknown[] | undefined;
+      if (!r || r[C.doc] == null || String(r[C.doc]).trim() === "") continue;
+      vistos++;
+      if (parseFecha(r[C.fecha])) okFecha++;
+      if (C.est >= 0 && parseFecha(r[C.est])) okEst++;
+    }
+    if (vistos > 0 && okFecha === 0 && okEst > 0) {
+      ixFecha = C.est; ixEst = C.fecha;
+      correcciones.push('Las columnas "Fecha" y "Estado" venían intercambiadas en el archivo: se leyeron cruzadas automáticamente.');
+    }
+  }
+
   const filas: FilaVenta[] = [];
   let sinFecha = 0;
+  let huboSerial = false;
 
   for (let i = 1; i < aoa.length; i++) {
     const r = aoa[i] as unknown[] | undefined;
     if (!r) continue;
-    const f = parseFechaMDY(r[C.fecha]);
-    if (!f) { sinFecha++; continue; }
+    // Una fila totalmente vacía (relleno del export) no se cuenta como error.
+    const tieneDoc = r[C.doc] != null && String(r[C.doc]).trim() !== "";
+    const f = parseFecha(r[ixFecha]);
+    if (!f) { if (tieneDoc) sinFecha++; continue; }
+    if (f.serial) huboSerial = true;
     const nro = String(r[C.doc] ?? "");
     const cliente = String(r[C.cli] ?? "").trim();
     filas.push({
       nro,
       tipo: nro.split("-")[0] ?? "",
-      aprobada: String(r[C.est] ?? "").trim() === "Aprobada",
+      aprobada: String(r[ixEst] ?? "").trim() === "Aprobada",
       ms: f.ms, anio: f.anio, mes: f.mes,
       ips: ipsDe(cliente),
       suc: up(r[C.suc]), bod: up(r[C.bod]), notas: up(r[C.notas]), conv: up(r[C.conv]),
@@ -194,7 +245,8 @@ export function leerRenglones(buffer: Buffer | ArrayBuffer): RenglonesLeidos {
       lista: ixLista >= 0 ? String(r[ixLista] ?? "").trim() : "",
     });
   }
-  return { filas, sinFecha, hoja: nombreHoja, columnasNCfaltan };
+  if (huboSerial) correcciones.push("La fecha venía como número de Excel (sin formato de fecha): se interpretó automáticamente.");
+  return { filas, sinFecha, hoja: nombreHoja, columnasNCfaltan, correcciones };
 }
 
 export interface FilaLineaAgg { anio: number; mes: number; linea: string; valor: number; costo: number }
