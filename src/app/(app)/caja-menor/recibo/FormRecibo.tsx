@@ -11,6 +11,7 @@ import { ANTICIPOS, DestinoFondo, cupoFondo, type FondoOpcion } from "../_compon
 import { FirmaCanvas } from "../_components/FirmaCanvas";
 import { InputArchivo } from "../_components/InputArchivo";
 import { InputMoneda } from "../_components/InputMoneda";
+import type { PrellenadoRecibo } from "../_components/prellenado-recibo";
 import { crearReciboAction } from "./actions";
 
 interface TransferenciaOpcion { id: number; consecutivo: string; fecha: string; saldo: number; etiquetaEstado: string }
@@ -22,10 +23,10 @@ interface Props {
   tiposId: string[];
   tope: number;
   hoy: string;
-  preseleccion?: number;
+  /** Prellenado ya depurado por la página (viene de Legalizar). */
+  inicial?: PrellenadoRecibo;
   /** Fondos fijos activos de la responsable. */
   fondos?: FondoOpcion[];
-  fondoPreseleccion?: number;
 }
 
 const aEntero = (t: string): number => Number(t.replace(/\D/g, "")) || 0;
@@ -43,20 +44,27 @@ function repartir(valor: number, ids: number[], saldos: Map<number, number>): Re
   return out;
 }
 
-export function FormRecibo({ transferencias, rubros, ciudades, tiposId, tope, hoy, preseleccion, fondos = [], fondoPreseleccion }: Props) {
+export function FormRecibo({ transferencias, rubros, ciudades, tiposId, tope, hoy, inicial, fondos = [] }: Props) {
   const [estado, formAction, pendiente] = useActionState(crearReciboAction, {} as EstadoAccion);
   const saldos = new Map(transferencias.map((t) => [t.id, t.saldo]));
   const orden = transferencias.map((t) => t.id);
 
   const [ciudad, setCiudad] = useState(ciudades[0] ?? "__otra");
-  const [valorTxt, setValorTxt] = useState("");
-  const [manual, setManual] = useState(false);
+  const aplicadas = inicial?.aplicaciones ?? [];
+  const conValor = aplicadas.some((a) => a.valor > 0);
+  const [valorTxt, setValorTxt] = useState(() => {
+    if (inicial?.valor) return String(inicial.valor);
+    // Sin total escrito pero con valores aplicados: el total es su suma.
+    return conValor ? String(aplicadas.reduce((s, a) => s + a.valor, 0)) : "";
+  });
+  const [manual, setManual] = useState(conValor); // valores traídos de Legalizar se respetan tal cual
   const [sel, setSel] = useState<Record<number, string>>(() => {
-    const primera = preseleccion && saldos.has(preseleccion) ? preseleccion : orden[0];
+    if (aplicadas.length > 0) return Object.fromEntries(aplicadas.map((a) => [a.transferenciaId, a.valor > 0 ? String(a.valor) : ""]));
+    const primera = orden[0];
     return primera ? { [primera]: "" } : {};
   });
   const [destino, setDestino] = useState<string>(() => {
-    if (fondoPreseleccion && fondos.some((f) => f.id === fondoPreseleccion)) return String(fondoPreseleccion);
+    if (inicial?.fondoId && fondos.some((f) => f.id === inicial.fondoId)) return String(inicial.fondoId);
     return transferencias.length > 0 || fondos.length === 0 ? ANTICIPOS : String(fondos[0]!.id);
   });
   const [firmaVacia, setFirmaVacia] = useState(true);
@@ -117,11 +125,11 @@ export function FormRecibo({ transferencias, rubros, ciudades, tiposId, tope, ho
         </div>
         <div className="field">
           <label htmlFor="fecha">Fecha</label>
-          <input id="fecha" name="fecha" type="date" max={hoy} defaultValue={hoy} required />
+          <input id="fecha" name="fecha" type="date" max={hoy} defaultValue={inicial?.fecha ?? hoy} required />
         </div>
         <div className="field" style={{ gridColumn: "1 / -1" }}>
           <label htmlFor="pagadoA">Pagado a (quien recibe el dinero)</label>
-          <input id="pagadoA" name="pagadoA" maxLength={150} autoComplete="off" required />
+          <input id="pagadoA" name="pagadoA" defaultValue={inicial?.pagadoA ?? ""} maxLength={150} autoComplete="off" required />
         </div>
         <div className="field">
           <label htmlFor="tipoId">Tipo de identificación</label>
@@ -131,11 +139,11 @@ export function FormRecibo({ transferencias, rubros, ciudades, tiposId, tope, ho
         </div>
         <div className="field">
           <label htmlFor="numeroId">Número</label>
-          <input id="numeroId" name="numeroId" inputMode="numeric" maxLength={30} autoComplete="off" required />
+          <input id="numeroId" name="numeroId" defaultValue={inicial?.numeroId ?? ""} inputMode="numeric" maxLength={30} autoComplete="off" required />
         </div>
         <div className="field">
           <label htmlFor="rubroId">Rubro</label>
-          <select id="rubroId" name="rubroId" defaultValue="" required>
+          <select id="rubroId" name="rubroId" defaultValue={inicial?.rubroId ?? ""} required>
             <option value="" disabled>Seleccione…</option>
             {rubros.map((r) => <option key={r.id} value={r.id}>{r.nombre}</option>)}
           </select>
@@ -152,7 +160,7 @@ export function FormRecibo({ transferencias, rubros, ciudades, tiposId, tope, ho
       </div>
       <div className="field">
         <label htmlFor="concepto">Concepto (qué se pagó y para qué)</label>
-        <textarea id="concepto" name="concepto" rows={2} maxLength={500} required />
+        <textarea id="concepto" name="concepto" rows={2} defaultValue={inicial?.concepto ?? ""} maxLength={500} required />
       </div>
       {sobreTope && (
         <div className="field">

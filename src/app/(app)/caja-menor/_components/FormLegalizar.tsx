@@ -3,13 +3,15 @@
 // El reparto entre transferencias viaja como JSON en un campo oculto; la capa de
 // negocio vuelve a validar todo (suma = valor, saldos, propiedad, tope, archivo).
 import Link from "next/link";
-import { startTransition, useActionState, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { startTransition, useActionState, useState, type ChangeEvent, type FormEvent } from "react";
 import { avisoDuplicadoAction, guardarSoporteAction } from "../actions";
 import { fechaCorta, pesos } from "../_fmt";
 import type { EstadoAccion } from "../tipos";
 import { ANTICIPOS, DestinoFondo, cupoFondo, type FondoOpcion } from "./DestinoFondo";
 import { InputArchivo } from "./InputArchivo";
 import { InputMoneda } from "./InputMoneda";
+import { armarQueryRecibo } from "./prellenado-recibo";
 
 export interface TransferenciaOpcion { id: number; consecutivo: string; fecha: string; saldo: number; etiquetaEstado: string }
 export interface SoporteInicial {
@@ -43,12 +45,7 @@ interface Props {
   fondoPreseleccion?: number;
 }
 
-/** "?transferencia=ID" con la transferencia elegida (o la preseleccionada) para llevarla al recibo digital. */
-function preseleccionPrimera(sel: Record<number, string>, preseleccion?: number, fondoId?: number): string {
-  if (fondoId) return `?fondo=${fondoId}`;
-  const id = Object.keys(sel).map(Number)[0] ?? preseleccion;
-  return id ? `?transferencia=${id}` : "";
-}
+const TIPO_RECIBO = "RECIBO_CAJA_MENOR";
 
 const aEntero = (t: string): number => Number(t.replace(/\D/g, "")) || 0;
 
@@ -66,6 +63,7 @@ function repartir(valor: number, ids: number[], saldos: Map<number, number>): Re
 }
 
 export function FormLegalizar({ transferencias, rubros, tipos, tope, hoy, inicial, preseleccion, fondos = [], fondoPreseleccion }: Props) {
+  const router = useRouter();
   const [estado, formAction, pendiente] = useActionState(guardarSoporteAction, {} as EstadoAccion);
   const saldos = new Map(transferencias.map((t) => [t.id, t.saldo]));
   const orden = transferencias.map((t) => t.id);
@@ -97,9 +95,7 @@ export function FormLegalizar({ transferencias, rubros, tipos, tope, hoy, inicia
     ? valor > 0 && !cupoFondo(fondo, valor).excede
     : valor > 0 && ids.length > 0 && suma === valor && excede === undefined;
   const sobreTope = valor > tope;
-  const archivoRequerido = tipo !== "RECIBO_CAJA_MENOR" && !inicial?.nombreArchivo;
-  // Un recibo NUEVO solo se crea con el formulario digital (consecutivo RCM, firma y PDF).
-  const recibosDigital = tipo === "RECIBO_CAJA_MENOR" && !inicial;
+  const archivoRequerido = tipo !== TIPO_RECIBO && !inicial?.nombreArchivo;
 
   function alternar(id: number) {
     const nuevo = { ...efectivos };
@@ -110,6 +106,26 @@ export function FormLegalizar({ transferencias, rubros, tipos, tope, hoy, inicia
   function cambiarMonto(id: number, txt: string) {
     setSel({ ...efectivos, [id]: txt });
     setManual(true);
+  }
+
+  // Un recibo NUEVO solo se crea con el formulario digital (consecutivo RCM, firma y PDF): al elegirlo
+  // se lleva allí lo ya diligenciado (el servidor también lo rechaza en crear/editar).
+  function cambiarTipo(e: ChangeEvent<HTMLSelectElement>) {
+    const nuevo = e.target.value;
+    if (nuevo !== TIPO_RECIBO || inicial) { setTipo(nuevo); return; }
+    const f = new FormData(e.target.form ?? undefined);
+    const txt = (k: string) => String(f.get(k) ?? "");
+    const query = armarQueryRecibo({
+      fondoId: fondo?.id,
+      aplicaciones: fondo ? [] : ids.map((id) => ({ transferenciaId: id, valor: aEntero(efectivos[id] ?? "") })),
+      valor,
+      rubroId: Number(txt("rubroId")) || undefined,
+      fecha: txt("fechaGasto"),
+      pagadoA: txt("tercero"),
+      numeroId: doc,
+      concepto: txt("detalle"),
+    });
+    router.push(`/caja-menor/recibo${query ? `?${query}` : ""}`);
   }
 
   async function revisarDuplicado(d: string, n: string) {
@@ -180,19 +196,17 @@ export function FormLegalizar({ transferencias, rubros, tipos, tope, hoy, inicia
         </div>
       )}
 
-      {recibosDigital && (
-        <div className="alert" role="status" style={{ background: "var(--w1-t)", color: "var(--ink)", borderColor: "var(--w1)" }}>
-          El recibo de caja menor ahora es digital: lleva consecutivo, valor en letras y firma en pantalla.{" "}
-          <Link href={`/caja-menor/recibo${preseleccionPrimera(sel, preseleccion, fondo?.id)}`}><b>Ir al recibo de caja menor</b></Link>
-        </div>
-      )}
-
       <div className="subhead">2. Datos del soporte</div>
       <div className="form-grid">
         <div className="field">
           <label htmlFor="tipo">Tipo de soporte</label>
-          <select id="tipo" name="tipo" value={tipo} onChange={(e) => setTipo(e.target.value)} required>
-            {tipos.map((t) => <option key={t.valor} value={t.valor}>{t.etiqueta}</option>)}
+          <select id="tipo" name="tipo" value={tipo} onChange={cambiarTipo} required>
+            {tipos.map((t) => {
+              const recibo = t.valor === TIPO_RECIBO;
+              // En edición solo un soporte que ya era recibo conserva ese tipo; nadie lo adquiere.
+              const bloqueada = recibo && !!inicial && inicial.tipo !== TIPO_RECIBO;
+              return <option key={t.valor} value={t.valor} disabled={bloqueada}>{recibo && !inicial ? `${t.etiqueta} (abre el recibo digital)` : t.etiqueta}</option>;
+            })}
           </select>
         </div>
         <div className="field">
@@ -253,11 +267,11 @@ export function FormLegalizar({ transferencias, rubros, tipos, tope, hoy, inicia
         <label>{archivoRequerido ? "Foto o PDF del soporte (obligatorio)" : "Foto o PDF del soporte"}</label>
         <InputArchivo name="archivo" requerido={archivoRequerido} ayuda="JPG, PNG, WEBP o PDF. Máximo 5 MB; las fotos se comprimen solas." />
         {inicial?.nombreArchivo && <span className="cm-nota">Archivo actual: {inicial.nombreArchivo}. Suba otro solo si desea reemplazarlo.</span>}
-        {tipo === "RECIBO_CAJA_MENOR" && inicial && <span className="cm-nota">El recibo de caja menor no exige archivo.</span>}
+        {tipo === TIPO_RECIBO && inicial && <span className="cm-nota">El recibo de caja menor no exige archivo.</span>}
       </div>
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-        <button type="submit" className="btn primary" disabled={pendiente || !cuadra || recibosDigital}>
+        <button type="submit" className="btn primary" disabled={pendiente || !cuadra}>
           {pendiente ? "Guardando…" : inicial ? "Guardar cambios" : "Enviar a revisión"}
         </button>
         <Link href="/caja-menor" className="btn">Cancelar</Link>
