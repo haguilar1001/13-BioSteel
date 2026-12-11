@@ -6,6 +6,7 @@
 import { NextResponse } from "next/server";
 import { env } from "@/lib/env";
 import { ejecutarRecordatorios } from "@/lib/notificaciones/recordatorios";
+import { ejecutarAvisosCajaMenor } from "@/lib/notificaciones/caja-menor";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,15 @@ async function handler(req: Request) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
   const resultado = await ejecutarRecordatorios();
-  return NextResponse.json({ ok: true, ...resultado });
+  // Caja menor: avisos programados (por vencer, vencida, corte semanal). Un fallo aquí no tumba los recordatorios.
+  let cajaMenor: unknown;
+  try {
+    cajaMenor = await ejecutarAvisosCajaMenor();
+  } catch (e) {
+    console.error("cron caja-menor:", e);
+    cajaMenor = { error: e instanceof Error ? e.message.slice(0, 200) : "error" };
+  }
+  return NextResponse.json({ ok: true, ...resultado, cajaMenor });
 }
 
 export const GET = handler;

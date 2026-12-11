@@ -1,5 +1,5 @@
 // ==========================================================
-// Archivo de caja menor (soporte, comprobante de transferencia o de reintegro).
+// Archivo de caja menor (soporte, comprobante de transferencia, de reintegro o de pago de reposición).
 // GET /api/caja-menor/archivo/[tipo]/[id]
 // - 401 sin sesión. Dueño o quien ve todo / revisa (lo decide obtenerArchivo).
 // - Sin permiso o inexistente: 404 con el mismo mensaje (no revela que existe).
@@ -12,7 +12,7 @@ import { NextResponse } from "next/server";
 import { getUsuarioActual } from "@/lib/auth/current-user";
 import { ErrorCajaMenor, obtenerArchivo, type TipoArchivo } from "@/lib/negocio/caja-menor";
 
-const TIPOS: readonly string[] = ["soporte", "transferencia", "reintegro"];
+const TIPOS: readonly string[] = ["soporte", "transferencia", "reintegro", "reposicion"];
 
 function json(estado: number, mensaje: string): NextResponse {
   return NextResponse.json({ error: mensaje }, { status: estado, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });

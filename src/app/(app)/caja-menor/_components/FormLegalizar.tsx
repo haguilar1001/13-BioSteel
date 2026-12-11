@@ -7,6 +7,7 @@ import { startTransition, useActionState, useState, type FormEvent } from "react
 import { avisoDuplicadoAction, guardarSoporteAction } from "../actions";
 import { fechaCorta, pesos } from "../_fmt";
 import type { EstadoAccion } from "../tipos";
+import { ANTICIPOS, DestinoFondo, cupoFondo, type FondoOpcion } from "./DestinoFondo";
 import { InputArchivo } from "./InputArchivo";
 
 export interface TransferenciaOpcion { id: number; consecutivo: string; fecha: string; saldo: number; etiquetaEstado: string }
@@ -23,6 +24,8 @@ export interface SoporteInicial {
   cufe: string;
   justificacion: string;
   aplicaciones: { transferenciaId: number; valor: number }[];
+  /** Fondo al que se imputó (null = anticipos). */
+  fondoId: number | null;
   nombreArchivo: string | null;
 }
 
@@ -34,6 +37,16 @@ interface Props {
   hoy: string;
   inicial?: SoporteInicial;
   preseleccion?: number;
+  /** Fondos fijos a cargo de la responsable (activos, o el del soporte que se edita). */
+  fondos?: FondoOpcion[];
+  fondoPreseleccion?: number;
+}
+
+/** "?transferencia=ID" con la transferencia elegida (o la preseleccionada) para llevarla al recibo digital. */
+function preseleccionPrimera(sel: Record<number, string>, preseleccion?: number, fondoId?: number): string {
+  if (fondoId) return `?fondo=${fondoId}`;
+  const id = Object.keys(sel).map(Number)[0] ?? preseleccion;
+  return id ? `?transferencia=${id}` : "";
 }
 
 const aEntero = (t: string): number => Number(t.replace(/\D/g, "")) || 0;
@@ -51,7 +64,7 @@ function repartir(valor: number, ids: number[], saldos: Map<number, number>): Re
   return out;
 }
 
-export function FormLegalizar({ transferencias, rubros, tipos, tope, hoy, inicial, preseleccion }: Props) {
+export function FormLegalizar({ transferencias, rubros, tipos, tope, hoy, inicial, preseleccion, fondos = [], fondoPreseleccion }: Props) {
   const [estado, formAction, pendiente] = useActionState(guardarSoporteAction, {} as EstadoAccion);
   const saldos = new Map(transferencias.map((t) => [t.id, t.saldo]));
   const orden = transferencias.map((t) => t.id);
@@ -64,6 +77,11 @@ export function FormLegalizar({ transferencias, rubros, tipos, tope, hoy, inicia
     const primera = preseleccion && saldos.has(preseleccion) ? preseleccion : orden[0];
     return primera ? { [primera]: "" } : {};
   });
+  const [destino, setDestino] = useState<string>(() => {
+    if (inicial) return inicial.fondoId ? String(inicial.fondoId) : ANTICIPOS;
+    if (fondoPreseleccion && fondos.some((f) => f.id === fondoPreseleccion)) return String(fondoPreseleccion);
+    return transferencias.length > 0 || fondos.length === 0 ? ANTICIPOS : String(fondos[0]!.id);
+  });
   const [doc, setDoc] = useState(inicial?.terceroDoc ?? "");
   const [numero, setNumero] = useState(inicial?.numero ?? "");
   const [duplicado, setDuplicado] = useState<string | null>(null);
@@ -73,9 +91,14 @@ export function FormLegalizar({ transferencias, rubros, tipos, tope, hoy, inicia
   const efectivos: Record<number, string> = manual ? sel : { ...sel, ...repartir(valor, ids, saldos) };
   const suma = ids.reduce((s, id) => s + aEntero(efectivos[id] ?? ""), 0);
   const excede = ids.find((id) => aEntero(efectivos[id] ?? "") > (saldos.get(id) ?? 0));
-  const cuadra = valor > 0 && ids.length > 0 && suma === valor && excede === undefined;
+  const fondo = fondos.find((f) => String(f.id) === destino);
+  const cuadra = fondo
+    ? valor > 0 && !cupoFondo(fondo, valor).excede
+    : valor > 0 && ids.length > 0 && suma === valor && excede === undefined;
   const sobreTope = valor > tope;
   const archivoRequerido = tipo !== "RECIBO_CAJA_MENOR" && !inicial?.nombreArchivo;
+  // Un recibo NUEVO solo se crea con el formulario digital (consecutivo RCM, firma y PDF).
+  const recibosDigital = tipo === "RECIBO_CAJA_MENOR" && !inicial;
 
   function alternar(id: number) {
     const nuevo = { ...efectivos };
@@ -99,7 +122,7 @@ export function FormLegalizar({ transferencias, rubros, tipos, tope, hoy, inicia
     startTransition(() => formAction(fd));
   }
 
-  const aplicaciones = ids.map((id) => ({ transferenciaId: id, valor: aEntero(efectivos[id] ?? "") }));
+  const aplicaciones = fondo ? [] : ids.map((id) => ({ transferenciaId: id, valor: aEntero(efectivos[id] ?? "") }));
 
   return (
     <form onSubmit={enviar} className="card-body">
@@ -107,8 +130,14 @@ export function FormLegalizar({ transferencias, rubros, tipos, tope, hoy, inicia
       {inicial && <input type="hidden" name="soporteId" value={inicial.soporteId} />}
       <input type="hidden" name="aplicaciones" value={JSON.stringify(aplicaciones)} />
 
-      <div className="subhead">1. ¿Qué transferencia(s) legaliza?</div>
-      {transferencias.length === 0 ? (
+      {fondos.length > 0 && (
+        <>
+          <div className="subhead">1. ¿Contra qué se legaliza?</div>
+          <DestinoFondo fondos={fondos} destino={destino} onCambio={setDestino} hayAnticipos={transferencias.length > 0} bloqueado={!!inicial} valor={valor} />
+        </>
+      )}
+      {!fondo && <div className="subhead">{fondos.length > 0 ? "Transferencia(s) que legaliza" : "1. ¿Qué transferencia(s) legaliza?"}</div>}
+      {fondo ? null : transferencias.length === 0 ? (
         <div className="alert">No tiene transferencias con saldo por legalizar.</div>
       ) : (
         <div className="cm-lista">
@@ -137,16 +166,23 @@ export function FormLegalizar({ transferencias, rubros, tipos, tope, hoy, inicia
           })}
         </div>
       )}
-      {ids.length > 1 && !manual && <div className="cm-nota">Reparto automático (la más antigua primero). Puede editar cada valor.</div>}
-      {valor > 0 && ids.length > 0 && !cuadra && (
+      {!fondo && ids.length > 1 && !manual && <div className="cm-nota">Reparto automático (la más antigua primero). Puede editar cada valor.</div>}
+      {!fondo && valor > 0 && ids.length > 0 && !cuadra && (
         <div className="cm-error" role="alert">
           {suma < valor ? `Falta aplicar ${pesos(valor - suma)}` : `Se aplicó ${pesos(suma - valor)} de más`}: la suma debe ser igual al valor del soporte ({pesos(valor)}).
         </div>
       )}
 
-      {excede !== undefined && (
+      {!fondo && excede !== undefined && (
         <div className="cm-error" role="alert">
           El valor aplicado a {transferencias.find((t) => t.id === excede)?.consecutivo} supera su saldo por legalizar ({pesos(saldos.get(excede) ?? 0)}). Reparta el resto en otra transferencia.
+        </div>
+      )}
+
+      {recibosDigital && (
+        <div className="alert" role="status" style={{ background: "var(--w1-t)", color: "var(--ink)", borderColor: "var(--w1)" }}>
+          El recibo de caja menor ahora es digital: lleva consecutivo, valor en letras y firma en pantalla.{" "}
+          <Link href={`/caja-menor/recibo${preseleccionPrimera(sel, preseleccion, fondo?.id)}`}><b>Ir al recibo de caja menor</b></Link>
         </div>
       )}
 
@@ -216,11 +252,11 @@ export function FormLegalizar({ transferencias, rubros, tipos, tope, hoy, inicia
         <label>{archivoRequerido ? "Foto o PDF del soporte (obligatorio)" : "Foto o PDF del soporte"}</label>
         <InputArchivo name="archivo" requerido={archivoRequerido} ayuda="JPG, PNG, WEBP o PDF. Máximo 5 MB; las fotos se comprimen solas." />
         {inicial?.nombreArchivo && <span className="cm-nota">Archivo actual: {inicial.nombreArchivo}. Suba otro solo si desea reemplazarlo.</span>}
-        {tipo === "RECIBO_CAJA_MENOR" && <span className="cm-nota">El recibo de caja menor no exige archivo.</span>}
+        {tipo === "RECIBO_CAJA_MENOR" && inicial && <span className="cm-nota">El recibo de caja menor no exige archivo.</span>}
       </div>
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-        <button type="submit" className="btn primary" disabled={pendiente || !cuadra}>
+        <button type="submit" className="btn primary" disabled={pendiente || !cuadra || recibosDigital}>
           {pendiente ? "Guardando…" : inicial ? "Guardar cambios" : "Enviar a revisión"}
         </button>
         <Link href="/caja-menor" className="btn">Cancelar</Link>

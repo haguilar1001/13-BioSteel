@@ -49,6 +49,10 @@ npm run dev
 
 App en `http://localhost:3000`. Inicia sesión con el usuario admin definido en `.env` (`SEED_ADMIN_*`) y **cambia la contraseña de inmediato**.
 
+### Migraciones: objetos que Prisma no ve
+
+Algunas migraciones tienen SQL a mano que `schema.prisma` no expresa (CHECK, triggers, índices parciales). Al generar una migración nueva con `prisma migrate dev`, **revisa el SQL y asegúrate de que no borre ni recree esos objetos** (`DROP INDEX`, `DROP CONSTRAINT`, `DROP TRIGGER`). En especial el índice único parcial `FondoCajaMenor_un_principal` (a lo sumo un fondo principal de caja menor), creado en `20261211180000_caja_menor_fase2`.
+
 ## Estructura
 
 ```

@@ -33,7 +33,7 @@ function Tarjeta({ s, como }: { s: SoporteVista; como: RolRevision }) {
             {s.numero && <tr><th>Número</th><td>{s.numero}</td></tr>}
             {s.cufe && <tr><th>CUFE</th><td style={{ wordBreak: "break-all", whiteSpace: "normal" }}>{s.cufe}</td></tr>}
             <tr><th>Detalle</th><td style={{ whiteSpace: "normal" }}>{s.detalle}</td></tr>
-            <tr><th>Aplicado a</th><td style={{ whiteSpace: "normal" }}>{s.aplicaciones.map((x) => `${x.transferencia.consecutivo} (${formatFecha(x.transferencia.fecha)}): ${pesos(x.valor)}`).join(" · ")}</td></tr>
+            <tr><th>{s.fondo ? "Fondo" : "Aplicado a"}</th><td style={{ whiteSpace: "normal" }}>{s.fondo ? s.fondo.nombre : s.aplicaciones.map((x) => `${x.transferencia.consecutivo} (${formatFecha(x.transferencia.fecha)}): ${pesos(x.valor)}`).join(" · ")}</td></tr>
           </tbody>
         </table>
         {s.sobreTope && (

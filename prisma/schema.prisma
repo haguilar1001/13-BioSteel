@@ -222,6 +222,15 @@ model Usuario {
   cmReintRegistrados    ReintegroCajaMenor[]     @relation("cmReintegroRegistradoPor")
   cmReintConciliados    ReintegroCajaMenor[]     @relation("cmReintegroConciliadoPor")
   cmArchivosSubidos     ArchivoCajaMenor[]       @relation("cmArchivoSubidoPor")
+  cmRecibosRegistrados  ReciboCajaMenor[]        @relation("cmReciboRegistradoPor")
+  cmRecibosAnulados     ReciboCajaMenor[]        @relation("cmReciboAnuladoPor")
+  cmRelacionesCreadas   RelacionCajaMenor[]      @relation("cmRelacionCreadaPor")
+  cmRelacionesAnuladas  RelacionCajaMenor[]      @relation("cmRelacionAnuladaPor")
+  cmReposSolicitadas    ReposicionCajaMenor[]    @relation("cmReposicionSolicitadaPor")
+  cmReposAprobadas      ReposicionCajaMenor[]    @relation("cmReposicionAprobadaPor")
+  cmReposPagadas        ReposicionCajaMenor[]    @relation("cmReposicionPagoPor")
+  cmReposRechazadas     ReposicionCajaMenor[]    @relation("cmReposicionRechazadaPor")
+  cmReposAnuladas       ReposicionCajaMenor[]    @relation("cmReposicionAnuladaPor")
 
   @@index([rolId])
 }
@@ -1971,6 +1980,9 @@ model TitularCajaMenor {
   transferencias TransferenciaCajaMenor[]
   soportes       SoporteCajaMenor[]
   reintegros     ReintegroCajaMenor[]
+  /// Fondos fijos a su cargo (fase 2). Puede tener fondo y también anticipos.
+  fondos         FondoCajaMenor[]
+  reposiciones   ReposicionCajaMenor[]
 }
 
 /// Transferencia (anticipo) de la tarjeta madre al titular. No se borra:
@@ -2049,9 +2061,30 @@ model SoporteCajaMenor {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  aplicaciones AplicacionSoporteCajaMenor[]
-  archivo      ArchivoCajaMenor?
+  /// Relación de legalización VIGENTE que lo incluye (fase 2). Con relación,
+  /// el soporte no se edita, elimina ni reversa (hay que anular la relación).
+  relacion   RelacionCajaMenor? @relation(fields: [relacionId], references: [id], onDelete: Restrict)
+  relacionId Int?
 
+  /// Gasto de un FONDO FIJO (fase 2). Excluyente con las aplicaciones a
+  /// transferencias (trigger en la migración): un soporte es de un anticipo o de un fondo.
+  fondo        FondoCajaMenor?      @relation(fields: [fondoId], references: [id], onDelete: Restrict)
+  fondoId      Int?
+  /// Reposición VIGENTE (solicitada, aprobada o pagada) que lo incluye. Solo
+  /// soportes APROBADOS (CHECK). Pagada = gasto repuesto.
+  reposicion   ReposicionCajaMenor? @relation(fields: [reposicionId], references: [id], onDelete: Restrict)
+  reposicionId Int?
+
+  aplicaciones      AplicacionSoporteCajaMenor[]
+  archivo           ArchivoCajaMenor?
+  /// Recibo de caja menor digital que generó este soporte (fase 2).
+  recibo            ReciboCajaMenor?
+  itemsRelaciones   ItemRelacionCajaMenor[]
+  itemsReposiciones ItemReposicionCajaMenor[]
+
+  @@index([relacionId])
+  @@index([fondoId, estado])
+  @@index([reposicionId])
   @@index([titularId, estado])
   @@index([estado, sobreTope])
   @@index([claveDuplicado])
@@ -2096,7 +2129,7 @@ model ReintegroCajaMenor {
   @@index([transferenciaId])
 }
 
-/// Bytes de soportes y comprobantes (foto o PDF). Exactamente UNA de las tres
+/// Bytes de soportes, comprobantes y firmas. Exactamente UNA de las cinco
 /// referencias va llena (CHECK en la migración). Tipo validado por bytes mágicos.
 model ArchivoCajaMenor {
   id              Int                     @id @default(autoincrement())
@@ -2106,6 +2139,12 @@ model ArchivoCajaMenor {
   transferenciaId Int?                    @unique
   reintegro       ReintegroCajaMenor?     @relation(fields: [reintegroId], references: [id], onDelete: Cascade)
   reintegroId     Int?                    @unique
+  /// Firma (PNG) de quien recibió el pago en un recibo de caja menor (fase 2).
+  reciboFirma     ReciboCajaMenor?        @relation(fields: [reciboFirmaId], references: [id], onDelete: Restrict)
+  reciboFirmaId   Int?                    @unique
+  /// Comprobante del pago de una reposición de fondo fijo (fase 2).
+  reposicion      ReposicionCajaMenor?    @relation(fields: [reposicionId], references: [id], onDelete: Restrict)
+  reposicionId    Int?                    @unique
   nombreArchivo   String
   mime            String // image/jpeg | image/png | image/webp | application/pdf
   tamano          Int
@@ -2126,4 +2165,262 @@ model ConfigCajaMenor {
   formatoFecha     DateTime? @db.Date
   actualizadoEn    DateTime  @updatedAt
   actualizadoPorId Int?
+}
+
+// ==========================================================
+// CAJA MENOR BINK (fase 2): recibo digital, relación de legalización y avisos.
+// ==========================================================
+
+enum EstadoReciboCM {
+  VIGENTE
+  ANULADO // conserva su número: el consecutivo RCM nunca salta ni se reutiliza
+}
+
+enum TipoIdReciboCM {
+  CC
+  NIT
+}
+
+/// Recibo de caja menor digital. Consecutivo general RCM-000001 (número
+/// entero, máximo + 1 bajo el lock del módulo). No se borra nunca: se anula.
+/// Al crearse genera su SoporteCajaMenor (tipo RECIBO_CAJA_MENOR), que lleva
+/// las aplicaciones a transferencias, el estado de revisión y las
+/// aprobaciones. La foto de apoyo opcional es el ArchivoCajaMenor del soporte;
+/// la firma es un ArchivoCajaMenor propio (reciboFirmaId).
+model ReciboCajaMenor {
+  id               Int              @id @default(autoincrement())
+  numero           Int              @unique // 1 → "RCM-000001"
+  estado           EstadoReciboCM   @default(VIGENTE)
+  soporte          SoporteCajaMenor @relation(fields: [soporteId], references: [id], onDelete: Restrict)
+  soporteId        Int              @unique
+  ciudad           String
+  fecha            DateTime         @db.Date
+  pagadoA          String
+  tipoId           TipoIdReciboCM
+  numeroId         String
+  concepto         String
+  valor            Int
+  valorLetras      String
+  /// true = firmó el mismo colaborador (no había a quién pedirle firma, p. ej. un taxi).
+  firmoColaborador Boolean          @default(false)
+  registradoPor    Usuario?         @relation("cmReciboRegistradoPor", fields: [registradoPorId], references: [id], onDelete: SetNull)
+  registradoPorId  Int?
+  anuladoPor       Usuario?         @relation("cmReciboAnuladoPor", fields: [anuladoPorId], references: [id], onDelete: SetNull)
+  anuladoPorId     Int?
+  anuladoEn        DateTime?
+  motivoAnulacion  String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  firma ArchivoCajaMenor?
+
+  @@index([estado])
+  @@index([fecha])
+}
+
+enum EstadoRelacionCM {
+  VIGENTE
+  ANULADA // conserva su número; sus soportes quedan libres para otra relación
+}
+
+/// Relación de legalización RL-AAAA-NNN (AAAA = año de creación en Bogotá).
+/// Agrupa soportes APROBADOS de un periodo (fecha del gasto) para
+/// contabilizar en Siesa. No se borra: se anula.
+model RelacionCajaMenor {
+  id              Int              @id @default(autoincrement())
+  consecutivo     String           @unique // RL-2026-001
+  anio            Int
+  numero          Int
+  desde           DateTime         @db.Date
+  hasta           DateTime         @db.Date
+  total           Int
+  nSoportes       Int
+  estado          EstadoRelacionCM @default(VIGENTE)
+  observacion     String?
+  creadaPor       Usuario?         @relation("cmRelacionCreadaPor", fields: [creadaPorId], references: [id], onDelete: SetNull)
+  creadaPorId     Int?
+  anuladaPor      Usuario?         @relation("cmRelacionAnuladaPor", fields: [anuladaPorId], references: [id], onDelete: SetNull)
+  anuladaPorId    Int?
+  anuladaEn       DateTime?
+  motivoAnulacion String?
+  createdAt       DateTime         @default(now())
+
+  /// Soportes que la relación tiene HOY (vacío si está anulada).
+  soportes SoporteCajaMenor[]
+  /// Foto fija de lo que se relacionó (se conserva aunque se anule).
+  items    ItemRelacionCajaMenor[]
+
+  @@unique([anio, numero])
+}
+
+/// Soporte incluido en una relación, con su valor al momento de relacionarlo.
+model ItemRelacionCajaMenor {
+  id         Int               @id @default(autoincrement())
+  relacion   RelacionCajaMenor @relation(fields: [relacionId], references: [id], onDelete: Restrict)
+  relacionId Int
+  soporte    SoporteCajaMenor  @relation(fields: [soporteId], references: [id], onDelete: Restrict)
+  soporteId  Int
+  valor      Int
+
+  @@unique([relacionId, soporteId])
+  @@index([soporteId])
+}
+
+enum TipoAvisoCM {
+  NUEVA_TRANSFERENCIA
+  POR_VENCER
+  VENCIDA
+  SOBRE_TOPE
+  SOPORTE_RECHAZADO
+  CORTE_SEMANAL
+  FONDO_UMBRAL // fondo fijo llegó al umbral de aviso (a la responsable)
+  REPOSICION_SOLICITADA // a Contabilidad
+  REPOSICION_APROBADA // a la responsable
+  REPOSICION_PAGADA // a la responsable
+  REPOSICION_RECHAZADA // a la responsable
+}
+
+enum EstadoAvisoCM {
+  PENDIENTE // encolado; lo toma el próximo envío
+  ENVIANDO // reservado por un proceso de envío
+  ENVIADO
+  OMITIDO // sin destinatarios con correo (queda registrado)
+  ERROR // falló el envío; se reintenta hasta 3 veces
+}
+
+/// Registro idempotente de avisos por correo de caja menor. Una fila = una
+/// unidad de aviso (clave única "TIPO:referencia:AAAA-MM-DD"); un correo puede
+/// agrupar varias filas del mismo `grupo` (p. ej. las transferencias por
+/// vencer de un colaborador). Ver src/lib/negocio/caja-menor/avisos.ts.
+model AvisoCajaMenor {
+  id            Int           @id @default(autoincrement())
+  clave         String        @unique
+  tipo          TipoAvisoCM
+  referencia    String // "T123" transferencia, "S45" soporte, "semana"
+  fecha         DateTime      @db.Date // fecha del evento (día de Bogotá)
+  grupo         String // filas del mismo grupo salen en un solo correo
+  titularId     Int? // colaborador destinatario, si aplica (sin FK: es bitácora)
+  estado        EstadoAvisoCM @default(PENDIENTE)
+  datos         Json // foto de los datos del aviso al encolarlo
+  destinatarios Json? // { para, cc, omitidos } resueltos al enviar
+  intentos      Int           @default(0)
+  error         String?
+  creadoEn      DateTime      @default(now())
+  reservadoEn   DateTime?
+  procesadoEn   DateTime?
+
+  @@index([estado, creadoEn])
+  @@index([tipo, fecha])
+}
+
+// ==========================================================
+// CAJA MENOR BINK (fase 2): fondos fijos por ciudad y reposiciones.
+// Un fondo fijo tiene un monto; la responsable gasta (SoporteCajaMenor con
+// fondoId, mismas reglas de tope, revisión y recibo digital) y pide reposición;
+// Contabilidad la aprueba y se paga (cuenta bancaria de la empresa por
+// defecto). Al quedar PAGADA sus gastos quedan repuestos y el disponible vuelve.
+// El pago de una reposición NO es una TransferenciaCajaMenor (no es anticipo):
+// se registra en la propia reposición. Ver src/lib/negocio/caja-menor/fondos*.ts.
+// ==========================================================
+
+enum EstadoReposicionCM {
+  SOLICITADA
+  APROBADA
+  PAGADA
+  RECHAZADA // libera los gastos
+  ANULADA // libera los gastos
+}
+
+enum OrigenPagoReposicionCM {
+  CUENTA_BANCARIA // cuenta de la empresa (por defecto)
+  TARJETA_MADRE
+}
+
+/// Fondo fijo de caja menor (p. ej. por ciudad). `esPrincipal` = respaldo de
+/// la tarjeta madre (a lo sumo uno: índice único parcial en la migración).
+/// ATENCIÓN: existe un índice único PARCIAL que Prisma NO expresa y por eso NO aparece aquí:
+///   CREATE UNIQUE INDEX "FondoCajaMenor_un_principal" ON "FondoCajaMenor"("esPrincipal") WHERE "esPrincipal";
+/// (a lo sumo un fondo principal). Está en la migración 20261211180000_caja_menor_fase2. Las migraciones
+/// futuras NO deben borrarlo: revisa el SQL de cada `prisma migrate dev` (y los cambios sobre esta tabla).
+model FondoCajaMenor {
+  id          Int              @id @default(autoincrement())
+  nombre      String           @unique
+  ciudad      String
+  titular     TitularCajaMenor @relation(fields: [titularId], references: [id], onDelete: Restrict)
+  titularId   Int
+  monto       Int // pesos, > 0
+  /// % del monto usado a partir del cual se avisa a la responsable (1–100).
+  umbralPct   Int              @default(70)
+  esPrincipal Boolean          @default(false)
+  activo      Boolean          @default(true) // inactivo = no recibe gastos nuevos
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  soportes     SoporteCajaMenor[]
+  reposiciones ReposicionCajaMenor[]
+
+  @@index([titularId])
+}
+
+/// Reposición RP-AAAA-NNN (AAAA = año de solicitud en Bogotá). No se borra.
+model ReposicionCajaMenor {
+  id               Int                    @id @default(autoincrement())
+  consecutivo      String                 @unique
+  anio             Int
+  numero           Int
+  fondo            FondoCajaMenor         @relation(fields: [fondoId], references: [id], onDelete: Restrict)
+  fondoId          Int
+  /// Responsable del fondo AL SOLICITAR: conserva el acceso a "lo propio" aunque el fondo cambie de responsable.
+  titular          TitularCajaMenor       @relation(fields: [titularId], references: [id], onDelete: Restrict)
+  titularId        Int
+  estado           EstadoReposicionCM     @default(SOLICITADA)
+  total            Int
+  nSoportes        Int
+  observacion      String?
+  solicitadaPor    Usuario?               @relation("cmReposicionSolicitadaPor", fields: [solicitadaPorId], references: [id], onDelete: SetNull)
+  solicitadaPorId  Int?
+  solicitadaEn     DateTime               @default(now())
+  aprobadaPor      Usuario?               @relation("cmReposicionAprobadaPor", fields: [aprobadaPorId], references: [id], onDelete: SetNull)
+  aprobadaPorId    Int?
+  aprobadaEn       DateTime?
+  /// Pago (transferencia de reposición): NO es un anticipo.
+  origenPago       OrigenPagoReposicionCM @default(CUENTA_BANCARIA)
+  fechaPago        DateTime?              @db.Date
+  valorPagado      Int?
+  refPago          String? // referencia Bink / bancaria
+  pagoPor          Usuario?               @relation("cmReposicionPagoPor", fields: [pagoPorId], references: [id], onDelete: SetNull)
+  pagoPorId        Int?
+  pagoRegistradoEn DateTime?
+  rechazadaPor     Usuario?               @relation("cmReposicionRechazadaPor", fields: [rechazadaPorId], references: [id], onDelete: SetNull)
+  rechazadaPorId   Int?
+  rechazadaEn      DateTime?
+  motivoRechazo    String?
+  anuladaPor       Usuario?               @relation("cmReposicionAnuladaPor", fields: [anuladaPorId], references: [id], onDelete: SetNull)
+  anuladaPorId     Int?
+  anuladaEn        DateTime?
+  motivoAnulacion  String?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  /// Gastos que la reposición tiene HOY (vacío si se rechazó o anuló).
+  soportes    SoporteCajaMenor[]
+  /// Foto fija de lo solicitado (se conserva aunque se rechace o anule).
+  items       ItemReposicionCajaMenor[]
+  comprobante ArchivoCajaMenor?
+
+  @@unique([anio, numero])
+  @@index([fondoId, estado])
+  @@index([titularId])
+}
+
+model ItemReposicionCajaMenor {
+  id           Int                 @id @default(autoincrement())
+  reposicion   ReposicionCajaMenor @relation(fields: [reposicionId], references: [id], onDelete: Restrict)
+  reposicionId Int
+  soporte      SoporteCajaMenor    @relation(fields: [soporteId], references: [id], onDelete: Restrict)
+  soporteId    Int
+  valor        Int
+
+  @@unique([reposicionId, soporteId])
+  @@index([soporteId])
 }

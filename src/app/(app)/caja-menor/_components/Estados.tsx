@@ -1,5 +1,5 @@
 // Etiquetas de estado de transferencias y soportes (colores del sistema: .tag .t-*).
-import { ETIQUETA_ESTADO, type EstadoSoporte, type EstadoTransferencia } from "@/lib/negocio/caja-menor";
+import { ETIQUETA_ESTADO, ETIQUETA_ESTADO_REPOSICION, type EstadoReposicion, type EstadoSoporte, type EstadoTransferencia } from "@/lib/negocio/caja-menor";
 
 const CLASE_TRANSFERENCIA: Record<EstadoTransferencia, string> = {
   PENDIENTE: "t-w2",
@@ -22,7 +22,7 @@ export function EstadoSoporteTag({ estado }: { estado: string }) {
 }
 
 /** Visor de un archivo guardado (imagen o PDF) servido por la ruta autenticada del mismo origen. */
-export function VisorArchivo({ tipo, id, mime, nombre }: { tipo: "soporte" | "transferencia" | "reintegro"; id: number; mime: string; nombre: string }) {
+export function VisorArchivo({ tipo, id, mime, nombre }: { tipo: "soporte" | "transferencia" | "reintegro" | "reposicion"; id: number; mime: string; nombre: string }) {
   const url = `/api/caja-menor/archivo/${tipo}/${id}`;
   return (
     <div className="cm-visor">
@@ -35,4 +35,11 @@ export function VisorArchivo({ tipo, id, mime, nombre }: { tipo: "soporte" | "tr
       <a href={url} target="_blank" rel="noopener noreferrer" className="cm-nota">Abrir en pestaña nueva ({nombre})</a>
     </div>
   );
+}
+
+const CLASE_REPOSICION: Record<EstadoReposicion, string> = { SOLICITADA: "t-w1", APROBADA: "t-blue", PAGADA: "t-ok", RECHAZADA: "t-bad", ANULADA: "t-w2" };
+
+export function EstadoReposicionTag({ estado }: { estado: string }) {
+  const e = estado as EstadoReposicion;
+  return <span className={`tag ${CLASE_REPOSICION[e] ?? "t-blue"}`}>{ETIQUETA_ESTADO_REPOSICION[e] ?? estado}</span>;
 }

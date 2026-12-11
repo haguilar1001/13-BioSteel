@@ -74,3 +74,54 @@ export async function validarArchivo(f: FormDataEntryValue | null | undefined): 
   const bytes = Buffer.from(await f.arrayBuffer());
   return validarBytes(bytes, f.name ?? "");
 }
+
+// ---------------- Fase 2: firma del recibo y foto de apoyo ----------------
+
+/** Máximo de la firma: un trazo en PNG pesa pocos KB; 300 KB deja holgura sin admitir fotos. */
+export const TOPE_FIRMA = 300 * 1024;
+const FIRMA_MIN_LADO = 50;
+const FIRMA_MAX_LADO = 4000;
+const FIRMA_MAX_PIXELES = 4_000_000; // evita "bombas" de descompresión al dibujar el PDF
+
+/**
+ * Valida la firma dibujada en pantalla: PNG REAL (firma de 8 bytes, IHDR al
+ * inicio con dimensiones razonables y bloque IEND al final), ≤ 300 KB.
+ * Acepta los bytes o un data URL "data:image/png;base64,..." (lo que entrega
+ * un canvas con toDataURL). No detecta una firma "en blanco": eso lo controla
+ * la pantalla (exigir trazos antes de habilitar Guardar).
+ */
+export function validarFirmaPng(entrada: string | Uint8Array, nombre = "firma.png"): ArchivoValidado {
+  let bytes: Buffer;
+  if (typeof entrada === "string") {
+    const m = /^data:image\/png;base64,([A-Za-z0-9+/=\s]+)$/.exec(entrada.trim());
+    if (!m) throw new ErrorCajaMenor("La firma debe ser una imagen PNG.");
+    // Rechaza antes de decodificar si el texto ya excede el tope (base64 ≈ 4/3).
+    if (m[1]!.length > Math.ceil((TOPE_FIRMA * 4) / 3) + 8) throw new ErrorCajaMenor("La firma es demasiado grande.");
+    bytes = Buffer.from(m[1]!, "base64");
+  } else {
+    bytes = Buffer.from(entrada.buffer, entrada.byteOffset, entrada.byteLength);
+  }
+  if (bytes.length < 67) throw new ErrorCajaMenor("Falta la firma de quien recibe.");
+  if (bytes.length > TOPE_FIRMA) throw new ErrorCajaMenor("La firma es demasiado grande.");
+  if (mimePorBytes(bytes) !== "image/png") throw new ErrorCajaMenor("La firma debe ser una imagen PNG.");
+  // IHDR: longitud 13 en el byte 8, tipo "IHDR" en 12..15, ancho/alto en 16..23.
+  if (bytes.readUInt32BE(8) !== 13 || bytes.toString("latin1", 12, 16) !== "IHDR") {
+    throw new ErrorCajaMenor("La firma no es un PNG válido.");
+  }
+  const ancho = bytes.readUInt32BE(16);
+  const alto = bytes.readUInt32BE(20);
+  if (ancho < FIRMA_MIN_LADO || alto < 20 || ancho > FIRMA_MAX_LADO || alto > FIRMA_MAX_LADO || ancho * alto > FIRMA_MAX_PIXELES) {
+    throw new ErrorCajaMenor("La firma tiene un tamaño de imagen inválido.");
+  }
+  // Último bloque: longitud 0 + "IEND" + CRC (12 bytes).
+  if (bytes.toString("latin1", bytes.length - 8, bytes.length - 4) !== "IEND") {
+    throw new ErrorCajaMenor("La firma está incompleta o dañada.");
+  }
+  return { nombreArchivo: sanearNombre(nombre, "png"), mime: "image/png", tamano: bytes.length, contenido: new Uint8Array(bytes) };
+}
+
+/** La foto de apoyo del recibo (placa del taxi, producto) debe ser imagen, no PDF. */
+export function exigirImagen(a: ArchivoValidado): ArchivoValidado {
+  if (a.mime === "application/pdf") throw new ErrorCajaMenor("La foto de apoyo debe ser una imagen (JPG, PNG o WEBP).");
+  return a;
+}

@@ -1,14 +1,18 @@
 // Configuración (Contabilidad): parámetros, rubros y titulares de caja menor.
-import { listarRubros, listarTitulares, obtenerConfig, usuariosSinTitular } from "@/lib/negocio/caja-menor";
+import Link from "next/link";
+import { UMBRAL_DEFECTO, listarFondos, listarRubros, listarTitulares, obtenerConfig, usuariosSinTitular } from "@/lib/negocio/caja-menor";
 import {
-  crearRubroAction, crearTitularAction, editarRubroAction, editarTitularAction, eliminarRubroAction, guardarConfigAction,
+  crearFondoAction, crearRubroAction, crearTitularAction, editarFondoAction, editarRubroAction, editarTitularAction, eliminarRubroAction, guardarConfigAction,
 } from "../actions";
 import { paginaCM } from "../_util";
 import { FormAccion } from "../_components/FormAccion";
 
 export default async function ConfiguracionPage() {
-  await paginaCM((x) => x.configurar);
-  const [config, rubros, titulares, libres] = await Promise.all([obtenerConfig(), listarRubros(), listarTitulares(), usuariosSinTitular()]);
+  const { u } = await paginaCM((x) => x.configurar);
+  const [config, rubros, titulares, libres, fondos] = await Promise.all([
+    obtenerConfig(), listarRubros(), listarTitulares(), usuariosSinTitular(), listarFondos(u, { incluirInactivos: true }),
+  ]);
+  const titularesFondo = titulares.filter((t) => t.activo);
 
   return (
     <>
@@ -56,6 +60,52 @@ export default async function ConfiguracionPage() {
             <input name="orden" type="number" min={0} max={9999} defaultValue={0} aria-label="Orden" style={{ width: 80 }} />
             <label className="cm-check"><input type="checkbox" name="activo" defaultChecked /> Activo</label>
           </FormAccion>
+        </div>
+      </div>
+
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="chart-head">Fondos fijos</div>
+        <div className="card-body">
+          <div className="cm-nota" style={{ marginBottom: 8 }}>
+            Un fondo es un monto fijo a cargo de una responsable: gasta con su tarjeta, legaliza y pide reposición. El principal es el respaldo de la tarjeta madre
+            (solo puede haber uno, a cargo del titular de la tarjeta madre). Para cambiar de responsable o desactivar un fondo no debe tener gastos sin reponer.
+          </div>
+          <div className="cm-lista">
+            {fondos.map((f) => (
+              <div key={f.id} className="cm-item">
+                <FormAccion action={editarFondoAction} etiqueta="Guardar" compacto className="cm-inline cm-inline-campos">
+                  <input type="hidden" name="fondoId" value={f.id} />
+                  <input name="nombre" defaultValue={f.nombre} aria-label="Nombre del fondo" maxLength={80} required />
+                  <input name="ciudad" defaultValue={f.ciudad} aria-label="Ciudad" maxLength={60} style={{ width: 130 }} required />
+                  <select name="titularId" defaultValue={f.titular.id} aria-label="Responsable">
+                    {titulares.map((t) => <option key={t.id} value={t.id} disabled={!t.activo && t.id !== f.titular.id}>{t.nombre}</option>)}
+                  </select>
+                  <input name="monto" inputMode="numeric" defaultValue={f.monto} aria-label="Monto ($)" style={{ width: 120 }} required />
+                  <input name="umbralPct" type="number" min={1} max={100} defaultValue={f.umbralPct} aria-label="Umbral de aviso (%)" style={{ width: 70 }} title="Umbral de aviso (%)" />
+                  <label className="cm-check"><input type="checkbox" name="esPrincipal" defaultChecked={f.esPrincipal} /> Principal</label>
+                  <label className="cm-check"><input type="checkbox" name="activo" defaultChecked={f.activo} /> Activo</label>
+                </FormAccion>
+                <div className="cm-nota">
+                  Gastado sin reponer ${f.saldo.gastadoNoRepuesto.toLocaleString("es-CO")} · {f.saldo.pctUsado} % usado · {f.reposicionesAbiertas} reposiciones en curso ·{" "}
+                  <Link href={`/caja-menor/fondos/${f.id}`}>ver fondo</Link>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="subhead">Nuevo fondo</div>
+          <FormAccion action={crearFondoAction} etiqueta="Crear fondo" limpiar compacto className="cm-inline cm-inline-campos">
+            <input name="nombre" placeholder="Nombre (ej. Cali)" aria-label="Nombre del fondo" maxLength={80} required />
+            <input name="ciudad" placeholder="Ciudad" aria-label="Ciudad" maxLength={60} style={{ width: 130 }} required />
+            <select name="titularId" defaultValue="" aria-label="Responsable" required>
+              <option value="" disabled>Responsable…</option>
+              {titularesFondo.map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+            </select>
+            <input name="monto" inputMode="numeric" placeholder="Monto ($)" aria-label="Monto ($)" style={{ width: 120 }} required />
+            <input name="umbralPct" type="number" min={1} max={100} defaultValue={UMBRAL_DEFECTO} aria-label="Umbral de aviso (%)" style={{ width: 70 }} title="Umbral de aviso (%)" />
+            <label className="cm-check"><input type="checkbox" name="esPrincipal" /> Principal</label>
+            <label className="cm-check"><input type="checkbox" name="activo" defaultChecked /> Activo</label>
+          </FormAccion>
+          <div className="cm-nota" style={{ marginTop: 6 }}>Umbral: porcentaje usado desde el cual el semáforo pasa a «En aviso» y se avisa a la responsable (por omisión {UMBRAL_DEFECTO} %).</div>
         </div>
       </div>
 

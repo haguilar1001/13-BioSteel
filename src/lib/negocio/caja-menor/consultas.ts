@@ -13,9 +13,10 @@ import { puede } from "@/lib/rbac/authorize";
 import type { UsuarioConRol } from "@/lib/auth/session";
 import { cargarTransferencias, exigir, leerConfig, titularDeUsuario, type ConfigCM, type TransferenciaVista } from "./acceso";
 import { ErrorCajaMenor, type RolRevision } from "./reglas";
+import { saldoACorte, transferenciasParaCorte } from "./reportes";
 import {
-  calcularKpis, esFechaValida, fechaDb, hoyBogota, resumirColaborador,
-  type EstadoTransferencia, type KpisCajaMenor, type ResumenColaborador,
+  calcularKpis, esFechaValida, estadoTransferencia, fechaDb, hoyBogota, resumirColaborador,
+  type EstadoSoporte, type EstadoTransferencia, type KpisCajaMenor, type ResumenColaborador,
 } from "./saldos";
 
 // ---------------- Mi caja menor ----------------
@@ -51,7 +52,7 @@ export async function transferenciasParaLegalizar(usuario: UsuarioConRol, exclui
   return ts.filter((t) => t.saldos.comprometido > 0);
 }
 
-const SELECT_SOPORTE = {
+export const SELECT_SOPORTE = {
   id: true, titularId: true, tipo: true, fechaGasto: true, valor: true, tercero: true, terceroDoc: true, detalle: true,
   numero: true, cufe: true, justificacion: true, sobreTope: true, estado: true, createdAt: true, updatedAt: true,
   motivoRechazo: true, rechazadoEn: true, aprobContabilidadEn: true, aprobGerenciaEn: true,
@@ -63,6 +64,12 @@ const SELECT_SOPORTE = {
   rechazadoPor: { select: { nombre: true } },
   archivo: { select: { id: true, nombreArchivo: true, mime: true, tamano: true } },
   aplicaciones: { select: { valor: true, transferencia: { select: { id: true, consecutivo: true, fecha: true } } } },
+  // Fase 2: relación vigente que lo bloquea y recibo digital que lo generó.
+  relacion: { select: { id: true, consecutivo: true } },
+  recibo: { select: { id: true, numero: true, estado: true } },
+  // Fondos fijos: fondo al que se imputó y reposición vigente que lo incluye.
+  fondo: { select: { id: true, nombre: true } },
+  reposicion: { select: { id: true, consecutivo: true, estado: true } },
 } satisfies Prisma.SoporteCajaMenorSelect;
 
 export type SoporteVista = Prisma.SoporteCajaMenorGetPayload<{ select: typeof SELECT_SOPORTE }>;
@@ -101,12 +108,12 @@ export async function misReintegros(usuario: UsuarioConRol): Promise<ReintegroVi
 }
 
 /** ¿Puede ver lo de todos? (ver, gestionar, revisar o aprobar tope). */
-async function veTodo(usuario: UsuarioConRol): Promise<boolean> {
+export async function veTodo(usuario: UsuarioConRol): Promise<boolean> {
   return (await puede(usuario, "cajamenor.ver")) || (await puede(usuario, "cajamenor.gestionar")) || (await puede(usuario, "cajamenor.revisar")) || (await puede(usuario, "cajamenor.aprobar_tope"));
 }
 
 /** Lanza si el registro no es del usuario y no puede ver todo. Mismo mensaje en ambos casos (no revela existencia). */
-async function exigirDuenioOVerTodo(usuario: UsuarioConRol, titularId: number | null, que: string): Promise<void> {
+export async function exigirDuenioOVerTodo(usuario: UsuarioConRol, titularId: number | null, que: string): Promise<void> {
   if (titularId != null) {
     const propio = await titularDeUsuario(usuario.id);
     if (propio?.id === titularId) return;
@@ -172,16 +179,40 @@ function whereFiltros(f: FiltrosTablero): Prisma.TransferenciaCajaMenorWhereInpu
 }
 
 /**
+ * Con `hasta`, recalcula los saldos de cada transferencia AL CIERRE de ese día con
+ * `saldoACorte` (la misma función del arqueo): soportes aprobados con fecha del gasto
+ * ≤ hasta y reintegros con fecha ≤ hasta. El estado se recalcula con esos movimientos
+ * (los días de vencimiento siguen contando hasta hoy). Sin `hasta`, no cambia nada (a hoy).
+ */
+async function conSaldosAlCorte(ts: TransferenciaVista[], hasta: string | undefined, config: ConfigCM, hoy: string): Promise<TransferenciaVista[]> {
+  if (!hasta || !esFechaValida(hasta) || ts.length === 0) return ts;
+  const filas = new Map((await transferenciasParaCorte(hasta, undefined, ts.map((t) => t.id))).map((f) => [f.id, f]));
+  return ts.map((t) => {
+    const f = filas.get(t.id);
+    if (!f) return t;
+    const calc = estadoTransferencia({
+      fecha: t.fecha,
+      valor: t.valor,
+      aplicaciones: f.aplicaciones.filter((a) => a.fechaGasto <= hasta && a.estado !== "RECHAZADO").map((a) => ({ valor: a.valor, estado: a.estado as EstadoSoporte })),
+      reintegros: f.reintegros.filter((r) => r.fecha <= hasta),
+    }, hoy, config.plazoDias);
+    const s = saldoACorte(f, hasta);
+    return { ...t, ...calc, saldos: { ...calc.saldos, aprobado: s.aprobado, reintegrado: s.reintegrado, contable: s.saldo } };
+  });
+}
+
+/**
  * Tablero general. Todas las cifras salen del MISMO conjunto de transferencias
- * (las de fecha dentro del filtro, incluidos los saldos iniciales); "legalizado"
- * y "reintegrado" son lo aplicado/abonado a esas transferencias, sin importar
- * la fecha del soporte o del reintegro. El filtro de estado usa el estado calculado.
+ * (las de fecha dentro del filtro, incluidos los saldos iniciales). Sin `hasta`,
+ * "legalizado" y "reintegrado" son lo aplicado/abonado a esas transferencias a hoy;
+ * con `hasta`, son los saldos al cierre de esa fecha (igual que el arqueo).
+ * El filtro de estado usa el estado calculado.
  */
 export async function tableroCajaMenor(usuario: UsuarioConRol, filtros: FiltrosTablero = {}): Promise<Tablero> {
   await exigir(usuario, "cajamenor.ver");
   const config = await leerConfig();
   const hoy = hoyBogota();
-  let ts = await cargarTransferencias(whereFiltros(filtros), { config, hoy });
+  let ts = await conSaldosAlCorte(await cargarTransferencias(whereFiltros(filtros), { config, hoy }), filtros.hasta, config, hoy);
   if (filtros.estado) ts = ts.filter((t) => t.estado === filtros.estado);
 
   const titulares = await prisma.titularCajaMenor.findMany({ select: { id: true, nombre: true, esTarjetaMadre: true } });
@@ -217,7 +248,8 @@ export async function transferenciasDeColaborador(
   await exigir(usuario, "cajamenor.ver");
   const titular = await prisma.titularCajaMenor.findUnique({ where: { id: titularId }, select: { id: true, nombre: true } });
   if (!titular) throw new ErrorCajaMenor("El titular no existe.");
-  let ts = await cargarTransferencias(whereFiltros({ ...filtros, titularId }));
+  const config = await leerConfig();
+  let ts = await conSaldosAlCorte(await cargarTransferencias(whereFiltros({ ...filtros, titularId }), { config }), filtros.hasta, config, hoyBogota());
   if (filtros.estado) ts = ts.filter((t) => t.estado === filtros.estado);
   return { titular, transferencias: [...ts].reverse(), resumen: resumirColaborador(titularId, ts) };
 }
@@ -267,7 +299,8 @@ export async function bandejaRevision(usuario: UsuarioConRol, como: RolRevision)
 
 // ---------------- Archivos ----------------
 
-export type TipoArchivo = "soporte" | "transferencia" | "reintegro";
+/** "firma": firma PNG de un recibo de caja menor (id = id del recibo). "reposicion": comprobante del pago (id = id de la reposición). */
+export type TipoArchivo = "soporte" | "transferencia" | "reintegro" | "firma" | "reposicion";
 
 /**
  * Bytes de un soporte o comprobante para servirlos en una ruta (route handler).
@@ -288,9 +321,15 @@ export async function obtenerArchivo(
   } else if (tipo === "transferencia") {
     titularId = (await prisma.transferenciaCajaMenor.findUnique({ where: { id }, select: { titularId: true } }))?.titularId ?? null;
     where = { transferenciaId: id };
-  } else {
+  } else if (tipo === "reintegro") {
     titularId = (await prisma.reintegroCajaMenor.findUnique({ where: { id }, select: { titularId: true } }))?.titularId ?? null;
     where = { reintegroId: id };
+  } else if (tipo === "firma") {
+    titularId = (await prisma.reciboCajaMenor.findUnique({ where: { id }, select: { soporte: { select: { titularId: true } } } }))?.soporte.titularId ?? null;
+    where = { reciboFirmaId: id };
+  } else {
+    titularId = (await prisma.reposicionCajaMenor.findUnique({ where: { id }, select: { titularId: true } }))?.titularId ?? null;
+    where = { reposicionId: id };
   }
   await exigirDuenioOVerTodo(usuario, titularId, "El archivo");
   const a = await prisma.archivoCajaMenor.findUnique({ where, select: { nombreArchivo: true, mime: true, contenido: true } });
