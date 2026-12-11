@@ -6,6 +6,7 @@ import {
 } from "../actions";
 import { paginaCM } from "../_util";
 import { FormAccion } from "../_components/FormAccion";
+import { InputMoneda } from "../_components/InputMoneda";
 
 export default async function ConfiguracionPage() {
   const { u } = await paginaCM((x) => x.configurar);
@@ -21,7 +22,7 @@ export default async function ConfiguracionPage() {
         <FormAccion action={guardarConfigAction} etiqueta="Guardar parámetros" className="card-body">
           <div className="form-grid">
             <div className="field"><label htmlFor="plazoDias">Plazo para legalizar (días)</label><input id="plazoDias" name="plazoDias" type="number" min={1} max={90} defaultValue={config.plazoDias} required /></div>
-            <div className="field"><label htmlFor="topeSoporte">Tope por soporte ($)</label><input id="topeSoporte" name="topeSoporte" inputMode="numeric" defaultValue={config.topeSoporte} required /></div>
+            <div className="field"><label htmlFor="topeSoporte">Tope por soporte ($)</label><InputMoneda id="topeSoporte" name="topeSoporte" defaultValue={config.topeSoporte} required /></div>
             <div className="field"><label htmlFor="formatoCodigo">Código del formato</label><input id="formatoCodigo" name="formatoCodigo" defaultValue={config.formatoCodigo} maxLength={30} /></div>
             <div className="field"><label htmlFor="formatoVersion">Versión del formato</label><input id="formatoVersion" name="formatoVersion" defaultValue={config.formatoVersion} maxLength={10} /></div>
             <div className="field"><label htmlFor="formatoFecha">Fecha del formato</label><input id="formatoFecha" name="formatoFecha" type="date" defaultValue={config.formatoFecha ?? ""} /></div>
@@ -80,7 +81,7 @@ export default async function ConfiguracionPage() {
                   <select name="titularId" defaultValue={f.titular.id} aria-label="Responsable">
                     {titulares.map((t) => <option key={t.id} value={t.id} disabled={!t.activo && t.id !== f.titular.id}>{t.nombre}</option>)}
                   </select>
-                  <input name="monto" inputMode="numeric" defaultValue={f.monto} aria-label="Monto ($)" style={{ width: 120 }} required />
+                  <InputMoneda name="monto" defaultValue={f.monto} aria-label="Monto ($)" style={{ width: 120 }} required />
                   <input name="umbralPct" type="number" min={1} max={100} defaultValue={f.umbralPct} aria-label="Umbral de aviso (%)" style={{ width: 70 }} title="Umbral de aviso (%)" />
                   <label className="cm-check"><input type="checkbox" name="esPrincipal" defaultChecked={f.esPrincipal} /> Principal</label>
                   <label className="cm-check"><input type="checkbox" name="activo" defaultChecked={f.activo} /> Activo</label>
@@ -100,7 +101,7 @@ export default async function ConfiguracionPage() {
               <option value="" disabled>Responsable…</option>
               {titularesFondo.map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
             </select>
-            <input name="monto" inputMode="numeric" placeholder="Monto ($)" aria-label="Monto ($)" style={{ width: 120 }} required />
+            <InputMoneda name="monto" placeholder="Monto ($)" aria-label="Monto ($)" style={{ width: 120 }} required />
             <input name="umbralPct" type="number" min={1} max={100} defaultValue={UMBRAL_DEFECTO} aria-label="Umbral de aviso (%)" style={{ width: 70 }} title="Umbral de aviso (%)" />
             <label className="cm-check"><input type="checkbox" name="esPrincipal" /> Principal</label>
             <label className="cm-check"><input type="checkbox" name="activo" defaultChecked /> Activo</label>

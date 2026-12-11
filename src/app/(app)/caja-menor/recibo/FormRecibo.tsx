@@ -10,6 +10,7 @@ import type { EstadoAccion } from "../tipos";
 import { ANTICIPOS, DestinoFondo, cupoFondo, type FondoOpcion } from "../_components/DestinoFondo";
 import { FirmaCanvas } from "../_components/FirmaCanvas";
 import { InputArchivo } from "../_components/InputArchivo";
+import { InputMoneda } from "../_components/InputMoneda";
 import { crearReciboAction } from "./actions";
 
 interface TransferenciaOpcion { id: number; consecutivo: string; fecha: string; saldo: number; etiquetaEstado: string }
@@ -141,7 +142,7 @@ export function FormRecibo({ transferencias, rubros, ciudades, tiposId, tope, ho
         </div>
         <div className="field">
           <label htmlFor="valor">Valor ($)</label>
-          <input id="valor" name="valor" inputMode="numeric" value={valorTxt} onChange={(e) => setValorTxt(e.target.value)} placeholder="20000" required />
+          <InputMoneda id="valor" name="valor" value={valor || null} onChange={(n) => setValorTxt(n == null ? "" : String(n))} placeholder="20.000" required />
           {valor > 0 && <span className="cm-nota">{pesos(valor)}</span>}
         </div>
       </div>
@@ -181,8 +182,8 @@ export function FormRecibo({ transferencias, rubros, ciudades, tiposId, tope, ho
               {marcada && (
                 <div className="field" style={{ margin: "8px 0 0" }}>
                   <label htmlFor={`ap-${t.id}`}>Valor aplicado a {t.consecutivo}</label>
-                  <input
-                    id={`ap-${t.id}`} inputMode="numeric" value={efectivos[t.id] ?? ""} onChange={(e) => cambiarMonto(t.id, e.target.value)}
+                  <InputMoneda
+                    id={`ap-${t.id}`} value={aEntero(efectivos[t.id] ?? "") || null} onChange={(n) => cambiarMonto(t.id, n == null ? "" : String(n))}
                     readOnly={!manual && ids.length === 1} placeholder="0"
                   />
                 </div>
