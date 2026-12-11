@@ -9,6 +9,7 @@ import {
 import { Monto } from "../../_components/Monto";
 import { enteroUrl, paginaCM } from "../_util";
 import { fechaCorta } from "../_fmt";
+import { InputMoneda } from "../_components/InputMoneda";
 
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const MES = /^\d{4}-\d{2}$/;
@@ -68,7 +69,7 @@ export default async function ReportesPage({ searchParams }: { searchParams: Pro
             <div className="field"><label htmlFor="a-corte">Fecha de corte</label><input id="a-corte" type="date" name="corte" defaultValue={corte} max={hoy} required /></div>
             <div className="field">
               <label htmlFor="a-saldo">Saldo de la tarjeta madre (opcional, $)</label>
-              <input id="a-saldo" name="saldoTarjetaMadre" inputMode="numeric" defaultValue={saldoTexto} placeholder="Según Bink, no está en el sistema" />
+              <InputMoneda id="a-saldo" name="saldoTarjetaMadre" defaultValue={saldoTexto} placeholder="Según Bink, no está en el sistema" />
             </div>
             <Botones tipo="arqueo" />
           </div>

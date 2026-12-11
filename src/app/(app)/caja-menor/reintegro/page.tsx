@@ -5,6 +5,7 @@ import { paginaCM } from "../_util";
 import { fechaCorta, pesos } from "../_fmt";
 import { FormAccion } from "../_components/FormAccion";
 import { InputArchivo } from "../_components/InputArchivo";
+import { InputMoneda } from "../_components/InputMoneda";
 
 export default async function ReintegroPage({ searchParams }: { searchParams: Promise<{ transferencia?: string }> }) {
   const { u } = await paginaCM((x) => x.propia);
@@ -33,7 +34,7 @@ export default async function ReintegroPage({ searchParams }: { searchParams: Pr
             </div>
             <div className="field">
               <label htmlFor="valor">Valor ($)</label>
-              <input id="valor" name="valor" inputMode="numeric" placeholder="50000" required />
+              <InputMoneda id="valor" name="valor" placeholder="50.000" required />
             </div>
           </div>
           <div className="field">

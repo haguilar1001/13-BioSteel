@@ -11,6 +11,7 @@ import { enteroUrl, paginaFondos } from "../../_util";
 import { fechaCorta } from "../../_fmt";
 import { EstadoReposicionTag, EstadoSoporteTag } from "../../_components/Estados";
 import { FondoTarjeta } from "../../_components/FondoTarjeta";
+import { InputMoneda } from "../../_components/InputMoneda";
 
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const dia = (d: Date): string => d.toLocaleDateString("en-CA", { timeZone: "UTC" });
@@ -136,7 +137,7 @@ export default async function FondoDetallePage({ params, searchParams }: { param
           <form method="get" className="cm-inline cm-inline-campos" style={{ alignItems: "flex-end" }}>
             <div className="field" style={{ margin: 0 }}>
               <label htmlFor="ar-saldo">Saldo de la tarjeta según Bink ($)</label>
-              <input id="ar-saldo" name="saldo" inputMode="numeric" defaultValue={saldoTexto} required />
+              <InputMoneda id="ar-saldo" name="saldo" defaultValue={saldoTexto} required />
             </div>
             <div className="field" style={{ margin: 0 }}>
               <label htmlFor="ar-fecha">Fecha del arqueo</label>

@@ -10,6 +10,7 @@ import { fechaCorta } from "../../_fmt";
 import { FormAccion } from "../../_components/FormAccion";
 import { EstadoReposicionTag, EstadoSoporteTag } from "../../_components/Estados";
 import { InputArchivo } from "../../_components/InputArchivo";
+import { InputMoneda } from "../../_components/InputMoneda";
 import { anularReposicionAction, aprobarReposicionAction, pagarReposicionAction, rechazarReposicionAction } from "../actions";
 
 const fechaHoraBogota = (d: Date): string =>
@@ -89,7 +90,7 @@ export default async function ReposicionDetallePage({ params, searchParams }: { 
                     <input type="hidden" name="reposicionId" value={r.id} />
                     <div className="form-grid">
                       <div className="field"><label htmlFor="fechaPago">Fecha del pago</label><input id="fechaPago" name="fechaPago" type="date" max={hoy} defaultValue={hoy} required /></div>
-                      <div className="field"><label htmlFor="valor">Valor pagado ($)</label><input id="valor" name="valor" inputMode="numeric" defaultValue={r.total} required /><span className="cm-nota">Debe ser igual al total.</span></div>
+                      <div className="field"><label htmlFor="valor">Valor pagado ($)</label><InputMoneda id="valor" name="valor" defaultValue={r.total} required /><span className="cm-nota">Debe ser igual al total.</span></div>
                       <div className="field">
                         <label htmlFor="origenPago">Origen del pago</label>
                         <select id="origenPago" name="origenPago" defaultValue="CUENTA_BANCARIA">

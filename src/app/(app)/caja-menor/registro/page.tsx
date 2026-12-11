@@ -13,6 +13,7 @@ import { enteroUrl, paginaCM } from "../_util";
 import { fechaCorta, pesos } from "../_fmt";
 import { FormAccion } from "../_components/FormAccion";
 import { InputArchivo } from "../_components/InputArchivo";
+import { InputMoneda } from "../_components/InputMoneda";
 import { EstadoTransferenciaTag } from "../_components/Estados";
 
 export default async function RegistroPage({ searchParams }: { searchParams: Promise<{ editar?: string; ok?: string }> }) {
@@ -51,7 +52,7 @@ export default async function RegistroPage({ searchParams }: { searchParams: Pro
               </div>
               <div className="form-grid">
                 <div className="field"><label htmlFor="e-fecha">Fecha</label><input id="e-fecha" name="fecha" type="date" max={hoy} defaultValue={edicion.fecha} required /></div>
-                <div className="field"><label htmlFor="e-valor">Valor ($)</label><input id="e-valor" name="valor" inputMode="numeric" defaultValue={edicion.valor} required /></div>
+                <div className="field"><label htmlFor="e-valor">Valor ($)</label><InputMoneda id="e-valor" name="valor" defaultValue={edicion.valor} required /></div>
               </div>
               <div className="field"><label htmlFor="e-ref">Referencia Bink (opcional)</label><input id="e-ref" name="refBink" defaultValue={edicion.refBink ?? ""} maxLength={40} /></div>
               <div className="field"><label htmlFor="e-concepto">Concepto</label><input id="e-concepto" name="concepto" defaultValue={edicion.concepto} maxLength={200} required /></div>
@@ -75,7 +76,7 @@ export default async function RegistroPage({ searchParams }: { searchParams: Pro
               </div>
               <div className="form-grid">
                 <div className="field"><label htmlFor="t-fecha">Fecha</label><input id="t-fecha" name="fecha" type="date" max={hoy} defaultValue={hoy} required /></div>
-                <div className="field"><label htmlFor="t-valor">Valor ($)</label><input id="t-valor" name="valor" inputMode="numeric" placeholder="500000" required /></div>
+                <div className="field"><label htmlFor="t-valor">Valor ($)</label><InputMoneda id="t-valor" name="valor" placeholder="500.000" required /></div>
               </div>
               <div className="field"><label htmlFor="t-ref">Referencia Bink (opcional)</label><input id="t-ref" name="refBink" maxLength={40} /></div>
               <div className="field"><label htmlFor="t-concepto">Concepto</label><input id="t-concepto" name="concepto" maxLength={200} required /></div>
@@ -97,7 +98,7 @@ export default async function RegistroPage({ searchParams }: { searchParams: Pro
             </div>
             <div className="form-grid">
               <div className="field"><label htmlFor="s-fecha">Fecha del corte</label><input id="s-fecha" name="fecha" type="date" max={hoy} defaultValue="2026-10-31" required /></div>
-              <div className="field"><label htmlFor="s-valor">Valor ($)</label><input id="s-valor" name="valor" inputMode="numeric" required /></div>
+              <div className="field"><label htmlFor="s-valor">Valor ($)</label><InputMoneda id="s-valor" name="valor" required /></div>
             </div>
             <div className="field"><label htmlFor="s-concepto">Concepto</label><input id="s-concepto" name="concepto" defaultValue="Saldo inicial al 31-oct-2026" maxLength={200} /></div>
           </FormAccion>
@@ -117,7 +118,7 @@ export default async function RegistroPage({ searchParams }: { searchParams: Pro
             </div>
             <div className="form-grid">
               <div className="field"><label htmlFor="r-fecha">Fecha</label><input id="r-fecha" name="fecha" type="date" max={hoy} defaultValue={hoy} required /></div>
-              <div className="field"><label htmlFor="r-valor">Valor ($)</label><input id="r-valor" name="valor" inputMode="numeric" required /></div>
+              <div className="field"><label htmlFor="r-valor">Valor ($)</label><InputMoneda id="r-valor" name="valor" required /></div>
             </div>
             <div className="field"><label htmlFor="r-ref">Referencia (opcional)</label><input id="r-ref" name="referencia" maxLength={80} /></div>
             <div className="field"><label>Comprobante (opcional)</label><InputArchivo name="comprobante" /></div>
