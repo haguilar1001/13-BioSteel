@@ -5,11 +5,12 @@
 // ==========================================================
 import Link from "next/link";
 import { formatFecha, formatFechaHora } from "@/lib/format";
-import { ETIQUETA_TIPO_SOPORTE, miCajaMenor, misReintegros, misSoportes, type TipoSoporte } from "@/lib/negocio/caja-menor";
+import { ETIQUETA_TIPO_SOPORTE, listarRecibos, listarReposiciones, miCajaMenor, misFondos, misReintegros, misSoportes, type TipoSoporte } from "@/lib/negocio/caja-menor";
 import { Monto } from "../_components/Monto";
 import { paginaCM } from "./_util";
 import { fechaCorta, pesos } from "./_fmt";
-import { EstadoSoporteTag, EstadoTransferenciaTag } from "./_components/Estados";
+import { EstadoReposicionTag, EstadoSoporteTag, EstadoTransferenciaTag } from "./_components/Estados";
+import { FondoTarjeta } from "./_components/FondoTarjeta";
 
 const AVISOS: Record<string, string> = {
   soporte: "Soporte enviado a revisión.",
@@ -18,7 +19,9 @@ const AVISOS: Record<string, string> = {
   reintegro: "Reintegro registrado.",
 };
 
-export default async function MiCajaMenorPage({ searchParams }: { searchParams: Promise<{ ok?: string; dup?: string; tope?: string; denegado?: string }> }) {
+const fechaBogota = (d: Date): string => d.toLocaleDateString("es-CO", { timeZone: "America/Bogota", day: "2-digit", month: "2-digit", year: "numeric" });
+
+export default async function MiCajaMenorPage({ searchParams }: { searchParams: Promise<{ ok?: string; dup?: string; tope?: string; neg?: string; denegado?: string }> }) {
   const { u, a } = await paginaCM();
   const sp = await searchParams;
 
@@ -40,16 +43,25 @@ export default async function MiCajaMenorPage({ searchParams }: { searchParams: 
     );
   }
 
-  const [mi, soportes, reintegros] = await Promise.all([miCajaMenor(u), misSoportes(u), misReintegros(u)]);
+  const [mi, soportes, reintegros, recibos, fondos, todasReposiciones] = await Promise.all([
+    miCajaMenor(u), misSoportes(u), misReintegros(u), listarRecibos(u, { titularId: a.titular?.id }), misFondos(u), listarReposiciones(u),
+  ]);
+  // Quien ve todo recibe también las ajenas: aquí solo las de sus fondos.
+  const reposiciones = todasReposiciones.filter((r) => r.titularId === a.titular?.id);
   if (!mi) return <div className="card"><div className="card-body"><div className="empty">No se encontró su tarjeta de caja menor.</div></div></div>;
   const { resumen, config } = mi;
-  const puedeLegalizar = mi.transferencias.some((t) => t.saldos.comprometido > 0);
+  const hayAnticipos = mi.transferencias.some((t) => t.saldos.comprometido > 0);
+  const fondosActivos = fondos.filter((f) => f.activo);
+  const puedeLegalizar = hayAnticipos || fondosActivos.length > 0;
+  // Con fondo y sin ninguna transferencia, el resumen de anticipos solo estorba.
+  const soloFondo = fondos.length > 0 && mi.transferencias.length === 0;
 
   return (
     <>
       {sp.denegado && <div className="alert" role="alert">No tiene acceso a esa sección.</div>}
       {sp.ok && AVISOS[sp.ok] && <div className="alert ok" role="status">{AVISOS[sp.ok]}</div>}
       {sp.dup === "1" && <div className="alert" role="status" style={{ background: "var(--w1-t)", color: "var(--ink)", borderColor: "var(--w1)" }}>Aviso: el NIT y número de ese soporte ya aparecen en otro soporte. Contabilidad lo verificará.</div>}
+      {sp.neg === "1" && <div className="alert" role="status" style={{ background: "var(--w1-t)", color: "var(--ink)", borderColor: "var(--w1)" }}>Aviso: el fondo principal quedó en negativo. Contabilidad debe pedir la reposición a la empresa.</div>}
       {sp.tope === "1" && <div className="alert ok" role="status">El soporte supera el tope de {pesos(config.topeSoporte)}: necesita también la aprobación de Gerencia.</div>}
 
       <div className="cm-saludo">
@@ -58,20 +70,52 @@ export default async function MiCajaMenorPage({ searchParams }: { searchParams: 
         <span className="cm-nota"> · Plazo para legalizar: {config.plazoDias} días · Tope por soporte: {pesos(config.topeSoporte)}</span>
       </div>
 
-      <div className="kpis" style={{ marginTop: 12 }}>
+      {fondos.map((f) => (
+        <div key={f.id} style={{ marginTop: 12 }}>
+          <FondoTarjeta fondo={f} href={`/caja-menor/fondos/${f.id}`} />
+          <div className="cm-acciones cm-fondo-acciones" style={{ marginTop: -4, marginBottom: 16 }}>
+            {f.activo && <Link href={`/caja-menor/legalizar?fondo=${f.id}`} className="btn primary">Registrar gasto del fondo</Link>}
+            {f.saldo.aprobadoSinReposicion > 0
+              ? <Link href={`/caja-menor/reposiciones/nueva?fondo=${f.id}`} className="btn">Solicitar reposición</Link>
+              : <span className="cm-nota">Sin gastos aprobados por reponer.</span>}
+          </div>
+        </div>
+      ))}
+
+      {reposiciones.length > 0 && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="chart-head">Mis reposiciones</div>
+          <div className="cm-lista" style={{ padding: 12 }}>
+            {reposiciones.slice(0, 5).map((r) => (
+              <Link key={r.id} href={`/caja-menor/reposiciones/${r.id}`} className="cm-item cm-enlace">
+                <div className="cm-fila"><b>{r.consecutivo}</b><EstadoReposicionTag estado={r.estado} /></div>
+                <div className="cm-fila">
+                  <span className="cm-nota">{r.fondo.nombre} · {fechaBogota(r.solicitadaEn)} · {r.nSoportes} gastos</span>
+                  <span className="num"><b>{pesos(r.total)}</b></span>
+                </div>
+                {r.estado === "RECHAZADA" && r.motivoRechazo && <div className="cm-error">Rechazada: {r.motivoRechazo}</div>}
+              </Link>
+            ))}
+          </div>
+          <div style={{ padding: "0 12px 12px" }}><Link href="/caja-menor/reposiciones" className="btn cm-compacto">Ver todas las reposiciones</Link></div>
+        </div>
+      )}
+
+      {!soloFondo && <div className="kpis" style={{ marginTop: 12 }}>
         <div className="kpi k-w"><div className="klabel">Saldo pendiente</div><div className="kval"><Monto value={resumen.saldoContable} /></div></div>
         <div className="kpi"><div className="klabel">Por legalizar</div><div className="kval"><Monto value={resumen.saldoComprometido} /></div></div>
         <div className="kpi"><div className="klabel">En revisión</div><div className="kval"><Monto value={resumen.enRevision} /></div></div>
         <div className={`kpi ${resumen.nVencidas > 0 ? "k-bad" : "k-ok"}`}><div className="klabel">Vencidas</div><div className="kval">{resumen.nVencidas}</div></div>
-      </div>
+      </div>}
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
         {puedeLegalizar && <Link href="/caja-menor/legalizar" className="btn primary">Legalizar</Link>}
-        {puedeLegalizar && <Link href="/caja-menor/reintegro" className="btn">Registrar reintegro</Link>}
+        {puedeLegalizar && <Link href="/caja-menor/recibo" className="btn">Recibo de caja menor</Link>}
+        {hayAnticipos && <Link href="/caja-menor/reintegro" className="btn">Registrar reintegro</Link>}
         {!puedeLegalizar && <span className="cm-nota">No tiene saldo por legalizar.</span>}
       </div>
 
-      <div className="card" style={{ marginBottom: 16 }}>
+      {!soloFondo && <div className="card" style={{ marginBottom: 16 }}>
         <div className="chart-head">Mis transferencias</div>
         {mi.transferencias.length === 0 ? <div className="empty">Aún no tiene transferencias.</div> : (
           <div className="cm-lista" style={{ padding: 12 }}>
@@ -98,7 +142,7 @@ export default async function MiCajaMenorPage({ searchParams }: { searchParams: 
             ))}
           </div>
         )}
-      </div>
+      </div>}
 
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="chart-head">Mis soportes</div>
@@ -115,7 +159,9 @@ export default async function MiCajaMenorPage({ searchParams }: { searchParams: 
                   <span className="num"><b>{pesos(s.valor)}</b></span>
                 </div>
                 <div className="cm-nota">
-                  Aplicado a: {s.aplicaciones.map((x) => `${x.transferencia.consecutivo} (${pesos(x.valor)})`).join(", ")}
+                  {s.fondo
+                    ? <>Fondo: {s.fondo.nombre}{s.reposicion ? ` · reposición ${s.reposicion.consecutivo}` : ""}</>
+                    : <>Aplicado a: {s.aplicaciones.map((x) => `${x.transferencia.consecutivo} (${pesos(x.valor)})`).join(", ")}</>}
                 </div>
                 {s.sobreTope && s.estado === "EN_REVISION" && (
                   <div className="cm-nota">Sobre el tope: {s.aprobGerenciaEn ? "Gerencia ya aprobó" : "falta Gerencia"} · {s.aprobContabilidadEn ? "Contabilidad ya aprobó" : "falta Contabilidad"}</div>
@@ -132,6 +178,27 @@ export default async function MiCajaMenorPage({ searchParams }: { searchParams: 
           </div>
         )}
       </div>
+
+      {recibos.length > 0 && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="chart-head">Mis recibos de caja menor</div>
+          <div className="cm-lista" style={{ padding: 12 }}>
+            {recibos.slice(0, 5).map((r) => (
+              <Link key={r.id} href={`/caja-menor/recibos/${r.id}`} className="cm-item cm-enlace">
+                <div className="cm-fila">
+                  <b>{r.consecutivo}</b>
+                  {r.estado === "ANULADO" ? <span className="tag t-bad">Anulado</span> : <EstadoSoporteTag estado={r.soporte.estado} />}
+                </div>
+                <div className="cm-fila">
+                  <span className="cm-nota">{fechaCorta(r.fecha)} · {r.pagadoA}</span>
+                  <span className="num"><b>{pesos(r.valor)}</b></span>
+                </div>
+              </Link>
+            ))}
+          </div>
+          <div style={{ padding: "0 12px 12px" }}><Link href="/caja-menor/recibos" className="btn cm-compacto">Ver todos los recibos</Link></div>
+        </div>
+      )}
 
       {reintegros.length > 0 && (
         <div className="card">

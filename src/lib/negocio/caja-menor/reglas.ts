@@ -95,6 +95,23 @@ export type SaldoInicialInput = z.input<typeof saldoInicialSchema>;
 
 export const aplicacionSchema = z.object({ transferenciaId: id, valor: pesos });
 
+/**
+ * Imputación de un gasto: a transferencias (anticipos, `aplicaciones`) o a un
+ * fondo fijo (`fondoId`), nunca a ambos (fase 2; trigger en la base también).
+ */
+const imputacion = {
+  aplicaciones: z.array(aplicacionSchema).max(20, "Demasiadas transferencias.").default([]),
+  /** Fondo fijo al que se imputa el gasto (excluyente con `aplicaciones`). */
+  fondoId: z.preprocess((v) => (v === "" || v === null ? undefined : v), id.optional()),
+};
+function refinarImputacion(d: { aplicaciones: unknown[]; fondoId?: number }, ctx: z.RefinementCtx): void {
+  if (d.fondoId != null && d.aplicaciones.length > 0) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Un gasto se imputa a un fondo o a transferencias, no a ambos.", path: ["fondoId"] });
+  } else if (d.fondoId == null && d.aplicaciones.length === 0) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Elija al menos una transferencia (o el fondo).", path: ["aplicaciones"] });
+  }
+}
+
 export const soporteSchema = z.object({
   tipo: z.enum(TIPOS_SOPORTE, { errorMap: () => ({ message: "Tipo de soporte inválido." }) }),
   rubroId: id,
@@ -106,8 +123,8 @@ export const soporteSchema = z.object({
   numero: opcional(40, "Número"),
   cufe: opcional(120, "CUFE"),
   justificacion: opcional(1000, "Justificación"),
-  aplicaciones: z.array(aplicacionSchema).min(1, "Elija al menos una transferencia.").max(20, "Demasiadas transferencias."),
-});
+  ...imputacion,
+}).superRefine(refinarImputacion);
 export type SoporteInput = z.input<typeof soporteSchema>;
 export type SoporteDatos = z.output<typeof soporteSchema>;
 
@@ -288,4 +305,147 @@ export function validarEdicionPorDuenio(estado: EstadoSoporte): void {
       ? "El soporte ya fue aprobado y está bloqueado. Solo Contabilidad puede reversarlo."
       : "El soporte fue rechazado: registre uno nuevo.");
   }
+}
+
+// ==========================================================
+// Fase 2 — recibo de caja menor digital y relación de legalización.
+// ==========================================================
+
+export const CIUDADES_RECIBO = ["Barranquilla", "Cali", "Cartagena", "Santa Marta"] as const;
+export const TIPOS_ID_RECIBO = ["CC", "NIT"] as const;
+export type TipoIdRecibo = (typeof TIPOS_ID_RECIBO)[number];
+
+export const reciboSchema = z.object({
+  /** Una de CIUDADES_RECIBO u otra escrita a mano. */
+  ciudad: texto(2, 60, "Ciudad"),
+  fecha,
+  pagadoA: texto(2, 150, "Pagado a"),
+  tipoId: z.enum(TIPOS_ID_RECIBO, { errorMap: () => ({ message: "Tipo de identificación inválido (CC o NIT)." }) }),
+  numeroId: texto(3, 30, "Número de identificación")
+    .refine((s) => /^[0-9A-Za-z.\- ]+$/.test(s) && normalizarDocumento(s).length >= 3, "Número de identificación inválido."),
+  concepto: texto(3, 500, "Concepto"),
+  rubroId: id,
+  valor: pesos,
+  justificacion: opcional(1000, "Justificación"),
+  /** true = no había a quién pedirle firma y firmó el mismo colaborador. */
+  firmoColaborador: z.preprocess((v) => v === "on" || v === "true" || v === true, z.boolean()).default(false),
+  /** Transferencia(s) asociada(s) y cuánto se aplica a cada una (suma = valor), o `fondoId`. */
+  ...imputacion,
+}).superRefine(refinarImputacion);
+export type ReciboInput = z.input<typeof reciboSchema>;
+export type ReciboDatos = z.output<typeof reciboSchema>;
+
+/** 1 → "RCM-000001". */
+export function formatoRecibo(numero: number): string {
+  return `RCM-${String(numero).padStart(6, "0")}`;
+}
+
+/**
+ * Siguiente número de recibo: máximo + 1. Los recibos no se borran (se
+ * anulan), así que bajo el lock del módulo nunca salta ni se reutiliza.
+ */
+export function siguienteNumeroRecibo(maximoActual: number | null | undefined): number {
+  return (maximoActual ?? 0) + 1;
+}
+
+export interface ReciboParaAnular {
+  estado: "VIGENTE" | "ANULADO";
+  estadoSoporte: EstadoSoporte;
+  enRelacion: boolean;
+  esDuenio: boolean;
+  puedeRevisar: boolean;
+}
+
+/**
+ * Anular un recibo:
+ * - Lo anula el dueño (titular) o Contabilidad (cajamenor.revisar).
+ * - Solo si su soporte NO está aprobado (un aprobado se reversa primero) ni en
+ *   una relación de legalización.
+ * - El número se conserva con estado ANULADO; el soporte EN_REVISION pasa a
+ *   RECHAZADO (devuelve el saldo); si ya estaba rechazado queda igual.
+ */
+export function validarAnulacionRecibo(r: ReciboParaAnular): void {
+  if (!r.esDuenio && !r.puedeRevisar) throw new ErrorCajaMenor("El recibo no existe.");
+  if (r.estado === "ANULADO") throw new ErrorCajaMenor("El recibo ya está anulado.");
+  if (r.enRelacion) throw new ErrorCajaMenor("El recibo está en una relación de legalización: anule primero la relación.");
+  if (r.estadoSoporte === "APROBADO") {
+    throw new ErrorCajaMenor("El recibo ya fue aprobado: Contabilidad debe reversar el soporte antes de anularlo.");
+  }
+}
+
+/** Un soporte en una relación VIGENTE no se edita, elimina ni reversa. */
+export function validarFueraDeRelacion(relacion: { consecutivo: string } | null | undefined): void {
+  if (relacion) {
+    throw new ErrorCajaMenor(`El soporte está en la relación de legalización ${relacion.consecutivo}: anule primero la relación.`);
+  }
+}
+
+/** "RL-2026-001". */
+export function formatoRelacion(anio: number, numero: number): string {
+  return `RL-${anio}-${String(numero).padStart(3, "0")}`;
+}
+
+/** Una relación lleva a lo sumo estos soportes: el PDF une todos los adjuntos en memoria. */
+export const MAX_SOPORTES_RELACION = 150;
+/** Suma máxima de bytes de adjuntos al generar el PDF de una relación (protege la memoria del servidor). */
+export const MAX_BYTES_ADJUNTOS_PDF_RELACION = 120 * 1024 * 1024;
+
+/** El PDF de la relación sería demasiado grande (la ruta del PDF lo distingue para responder 413). */
+export class ErrorRelacionGrande extends ErrorCajaMenor {
+  constructor(mensaje: string) {
+    super(mensaje);
+    this.name = "ErrorRelacionGrande";
+  }
+}
+
+/** Lanza si los adjuntos de la relación suman más del límite. */
+export function validarTamanoPdfRelacion(bytesAdjuntos: number): void {
+  if (bytesAdjuntos > MAX_BYTES_ADJUNTOS_PDF_RELACION) {
+    const mb = (n: number): string => (n / (1024 * 1024)).toFixed(0);
+    throw new ErrorRelacionGrande(
+      `Los adjuntos de la relación suman ${mb(bytesAdjuntos)} MB y el máximo para generar el PDF es ${mb(MAX_BYTES_ADJUNTOS_PDF_RELACION)} MB. ` +
+      "Anule la relación y créela de nuevo partida en dos o más relaciones (por ejemplo, por rango de fechas).",
+    );
+  }
+}
+
+export const relacionSchema = z.object({
+  desde: fecha,
+  hasta: fecha,
+  soporteIds: z.array(id).min(1, "Elija al menos un soporte.").max(MAX_SOPORTES_RELACION, `Una relación admite máximo ${MAX_SOPORTES_RELACION} soportes: divida el periodo en varias relaciones.`),
+  observacion: opcional(500, "Observación"),
+}).refine((d) => d.desde <= d.hasta, { message: "La fecha inicial no puede ser posterior a la final." });
+export type RelacionInput = z.input<typeof relacionSchema>;
+
+export interface SoporteParaRelacion {
+  id: number;
+  estado: EstadoSoporte;
+  relacionId: number | null;
+  fechaGasto: string; // AAAA-MM-DD
+  valor: number;
+}
+
+/**
+ * Valida los soportes elegidos para una relación y devuelve el total.
+ * Cada uno: existe, APROBADO, sin otra relación vigente y con fecha del
+ * gasto dentro del periodo. Sin repetidos.
+ */
+export function validarSoportesRelacion(
+  ids: readonly number[],
+  encontrados: readonly SoporteParaRelacion[],
+  desde: string,
+  hasta: string,
+): { total: number } {
+  if (new Set(ids).size !== ids.length) throw new ErrorCajaMenor("Un soporte aparece dos veces en la relación.");
+  const porId = new Map(encontrados.map((s) => [s.id, s]));
+  let total = 0;
+  for (const i of ids) {
+    const s = porId.get(i);
+    if (!s) throw new ErrorCajaMenor(`El soporte ${i} no existe.`);
+    if (s.estado !== "APROBADO") throw new ErrorCajaMenor(`El soporte ${i} no está aprobado.`);
+    if (s.relacionId != null) throw new ErrorCajaMenor(`El soporte ${i} ya está en otra relación de legalización.`);
+    if (s.fechaGasto < desde || s.fechaGasto > hasta) throw new ErrorCajaMenor(`El soporte ${i} tiene fecha de gasto fuera del periodo.`);
+    total += s.valor;
+  }
+  return { total };
 }

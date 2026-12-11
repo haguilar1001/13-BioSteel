@@ -12,11 +12,12 @@ import { requireUsuario } from "@/server/auth-context";
 import type { UsuarioConRol } from "@/lib/auth/session";
 import {
   ErrorCajaMenor, accesoCajaMenor, aprobarSoporte, buscarPosibleDuplicado, conciliarReintegro, crearRubro, crearSoporte, crearTitular,
-  editarRubro, editarSoporte, editarTitular, editarTransferencia, eliminarReintegro, eliminarRubro, eliminarSoporte, guardarConfig,
+  crearFondo, editarFondo, editarRubro, editarSoporte, editarTitular, editarTransferencia, eliminarReintegro, eliminarRubro, eliminarSoporte, guardarConfig,
   rechazarSoporte, registrarReintegro, registrarSaldoInicial, registrarTransferencia, reversarSoporte, validarArchivo,
-  type ConfigInput, type ReintegroInput, type RolRevision, type RubroInput, type SaldoInicialInput, type SoporteInput,
+  type ConfigInput, type FondoInput, type ReintegroInput, type RolRevision, type RubroInput, type SaldoInicialInput, type SoporteInput,
   type TitularInput, type TransferenciaInput,
 } from "@/lib/negocio/caja-menor";
+import { dispararAvisosCajaMenor } from "@/lib/notificaciones/caja-menor";
 import type { EstadoAccion } from "./tipos";
 
 type Resultado = { mensaje?: string; redirigir?: string } | void;
@@ -67,13 +68,17 @@ export async function guardarSoporteAction(_prev: EstadoAccion, fd: FormData): P
       tipo: s(fd, "tipo"), rubroId: s(fd, "rubroId"), fechaGasto: s(fd, "fechaGasto"), valor: s(fd, "valor"),
       tercero: s(fd, "tercero"), terceroDoc: s(fd, "terceroDoc"), detalle: s(fd, "detalle"),
       numero: s(fd, "numero"), cufe: s(fd, "cufe"), justificacion: s(fd, "justificacion"), aplicaciones,
+      fondoId: s(fd, "fondoId"), // vacío = anticipos (el esquema lo trata como ausente)
     } as unknown as SoporteInput;
     const archivo = await validarArchivo(fd.get("archivo"));
     const soporteId = Number(s(fd, "soporteId")) || 0;
     const r = soporteId > 0
       ? await editarSoporte(u, soporteId, input, archivo ?? undefined, ip)
       : await crearSoporte(u, input, archivo, ip);
-    return { redirigir: `/caja-menor?ok=${soporteId > 0 ? "soporte-editado" : "soporte"}${r.avisos.length ? "&dup=1" : ""}${r.sobreTope ? "&tope=1" : ""}` };
+    dispararAvisosCajaMenor(); // aviso a Gerencia (sobre el tope) y de umbral del fondo (ya encolados en la transacción)
+    const dup = r.avisos.some((x) => !x.startsWith("El fondo principal queda en negativo"));
+    const negativo = r.avisos.some((x) => x.startsWith("El fondo principal queda en negativo"));
+    return { redirigir: `/caja-menor?ok=${soporteId > 0 ? "soporte-editado" : "soporte"}${dup ? "&dup=1" : ""}${negativo ? "&neg=1" : ""}${r.sobreTope ? "&tope=1" : ""}` };
   });
 }
 
@@ -145,6 +150,7 @@ export async function aprobarAction(_prev: EstadoAccion, fd: FormData): Promise<
 export async function rechazarAction(_prev: EstadoAccion, fd: FormData): Promise<EstadoAccion> {
   return correr(async (u, ip) => {
     await rechazarSoporte(u, Number(s(fd, "soporteId")) || 0, s(fd, "motivo"), rolRevision(fd), s(fd, "version"), ip);
+    dispararAvisosCajaMenor(); // aviso al colaborador
     return { mensaje: "Soporte rechazado." };
   });
 }
@@ -165,6 +171,7 @@ function datosTransferencia(fd: FormData): TransferenciaInput {
 export async function registrarTransferenciaAction(_prev: EstadoAccion, fd: FormData): Promise<EstadoAccion> {
   return correr(async (u, ip) => {
     const r = await registrarTransferencia(u, datosTransferencia(fd), await validarArchivo(fd.get("comprobante")), ip);
+    dispararAvisosCajaMenor(); // aviso al colaborador
     return { mensaje: `Transferencia ${r.consecutivo} registrada.${r.avisos.length ? " " + r.avisos.join(" ") : ""}` };
   });
 }
@@ -227,4 +234,21 @@ export async function crearTitularAction(_prev: EstadoAccion, fd: FormData): Pro
 
 export async function editarTitularAction(_prev: EstadoAccion, fd: FormData): Promise<EstadoAccion> {
   return correr(async (u, ip) => { await editarTitular(u, Number(s(fd, "titularId")) || 0, datosTitular(fd), ip); return { mensaje: "Titular guardado." }; });
+}
+
+// ---------------- Fondos fijos (Contabilidad) ----------------
+
+function datosFondo(fd: FormData): FondoInput {
+  return {
+    nombre: s(fd, "nombre"), ciudad: s(fd, "ciudad"), titularId: s(fd, "titularId"), monto: s(fd, "monto"), umbralPct: s(fd, "umbralPct") || "70",
+    esPrincipal: check(fd, "esPrincipal"), activo: check(fd, "activo"),
+  } as unknown as FondoInput;
+}
+
+export async function crearFondoAction(_prev: EstadoAccion, fd: FormData): Promise<EstadoAccion> {
+  return correr(async (u, ip) => { await crearFondo(u, datosFondo(fd), ip); return { mensaje: "Fondo creado." }; });
+}
+
+export async function editarFondoAction(_prev: EstadoAccion, fd: FormData): Promise<EstadoAccion> {
+  return correr(async (u, ip) => { await editarFondo(u, Number(s(fd, "fondoId")) || 0, datosFondo(fd), ip); return { mensaje: "Fondo guardado." }; });
 }

@@ -16,6 +16,12 @@ export interface Adjunto {
   cid?: string; // solo aplica al transporte SMTP (imágenes en línea con src="cid:...")
 }
 
+/** Opciones extra del correo: copia (cc) y versión en texto plano. */
+export interface OpcionesCorreo {
+  cc?: string[];
+  texto?: string;
+}
+
 export function correoConfigurado(): boolean {
   return Boolean(env.BREVO_API_KEY) || Boolean(env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS);
 }
@@ -29,7 +35,7 @@ function remitente(): { name?: string; email: string } {
 }
 
 // ---------- Transporte 1: API HTTP de Brevo ----------
-async function enviarPorBrevoApi(to: string[], asunto: string, html: string, adjuntos?: Adjunto[]): Promise<void> {
+async function enviarPorBrevoApi(to: string[], asunto: string, html: string, adjuntos?: Adjunto[], op?: OpcionesCorreo): Promise<void> {
   const de = remitente();
   const body: Record<string, unknown> = {
     sender: de.name ? { name: de.name, email: de.email } : { email: de.email },
@@ -37,6 +43,8 @@ async function enviarPorBrevoApi(to: string[], asunto: string, html: string, adj
     subject: asunto,
     htmlContent: html,
   };
+  if (op?.cc?.length) body.cc = op.cc.map((email) => ({ email }));
+  if (op?.texto) body.textContent = op.texto;
   if (adjuntos?.length) {
     body.attachment = adjuntos.map((a) => ({ name: a.filename, content: a.content.toString("base64") }));
   }
@@ -77,14 +85,16 @@ function getTransport(): Transporter | null {
   return transporter;
 }
 
-async function enviarPorSmtp(to: string[], asunto: string, html: string, adjuntos?: Adjunto[]): Promise<void> {
+async function enviarPorSmtp(to: string[], asunto: string, html: string, adjuntos?: Adjunto[], op?: OpcionesCorreo): Promise<void> {
   const t = getTransport();
   if (!t) throw new Error("Correo no configurado (define BREVO_API_KEY o SMTP_HOST/USER/PASS).");
   await t.sendMail({
     from: env.SMTP_FROM ?? env.SMTP_USER,
     to: to.join(", "),
+    ...(op?.cc?.length ? { cc: op.cc.join(", ") } : {}),
     subject: asunto,
     html,
+    ...(op?.texto ? { text: op.texto } : {}),
     attachments: adjuntos,
   });
 }
@@ -94,7 +104,8 @@ export async function enviarCorreo(
   asunto: string,
   html: string,
   adjuntos?: Adjunto[],
+  opciones?: OpcionesCorreo,
 ): Promise<void> {
-  if (env.BREVO_API_KEY) return enviarPorBrevoApi(to, asunto, html, adjuntos);
-  return enviarPorSmtp(to, asunto, html, adjuntos);
+  if (env.BREVO_API_KEY) return enviarPorBrevoApi(to, asunto, html, adjuntos, opciones);
+  return enviarPorSmtp(to, asunto, html, adjuntos, opciones);
 }

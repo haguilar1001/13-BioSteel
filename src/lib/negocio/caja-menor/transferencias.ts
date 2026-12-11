@@ -3,6 +3,9 @@
 // Requiere cajamenor.gestionar (Contabilidad). Sin tope de valor.
 // Consecutivo CM-AAAA-NNNN bajo pg_advisory_xact_lock; las transferencias no
 // se borran (así el consecutivo nunca salta ni se reutiliza).
+// Fase 2: una transferencia nueva (no saldo inicial) encola el aviso
+// NUEVA_TRANSFERENCIA al colaborador, salvo que quien registra sea el mismo
+// titular (gastos directos de la tarjeta madre).
 // ==========================================================
 import "server-only";
 import { prisma } from "@/lib/db";
@@ -13,6 +16,8 @@ import { ErrorCajaMenor, parsear, saldoInicialSchema, transferenciaSchema, valid
   type OrigenTransferencia, type SaldoInicialInput, type TransferenciaInput } from "./reglas";
 import { fechaDb, hoyBogota, siguienteConsecutivo } from "./saldos";
 import type { ArchivoValidado } from "./archivos";
+import { avisoNuevaTransferencia } from "./avisos-reglas";
+import { datosTransferenciaAviso, encolarAviso } from "./avisos";
 
 export interface ResultadoTransferencia {
   transferenciaId: number;
@@ -67,6 +72,10 @@ async function crear(
     });
     if (archivo) {
       await tx.archivoCajaMenor.create({ data: { transferenciaId: t.id, ...archivo, subidoPorId: usuario.id } });
+    }
+    if (origen !== "SALDO_INICIAL" && titular.usuarioId !== usuario.id) {
+      const hoy = hoyBogota();
+      await encolarAviso(tx, avisoNuevaTransferencia(await datosTransferenciaAviso(tx, t.id, hoy), hoy));
     }
     return { transferenciaId: t.id, consecutivo, avisos, titularNombre: titular.nombre };
   });

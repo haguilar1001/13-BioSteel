@@ -1,16 +1,17 @@
 // Legalizar: crea un soporte, o edita uno propio EN_REVISION (?soporte=ID).
 import { notFound } from "next/navigation";
 import {
-  ETIQUETA_ESTADO, ETIQUETA_TIPO_SOPORTE, TIPOS_SOPORTE, detalleSoporte, hoyBogota, listarRubros, obtenerConfig,
+  ETIQUETA_ESTADO, ETIQUETA_TIPO_SOPORTE, TIPOS_SOPORTE, detalleSoporte, fondosParaLegalizar, hoyBogota, listarRubros, misFondos, obtenerConfig,
   transferenciasParaLegalizar,
 } from "@/lib/negocio/caja-menor";
 import { formatFecha } from "@/lib/format";
 import { eliminarSoporteAction } from "../actions";
 import { enteroUrl, paginaCM } from "../_util";
 import { FormAccion } from "../_components/FormAccion";
+import type { FondoOpcion } from "../_components/DestinoFondo";
 import { FormLegalizar, type SoporteInicial } from "../_components/FormLegalizar";
 
-export default async function LegalizarPage({ searchParams }: { searchParams: Promise<{ soporte?: string; transferencia?: string }> }) {
+export default async function LegalizarPage({ searchParams }: { searchParams: Promise<{ soporte?: string; transferencia?: string; fondo?: string }> }) {
   const { u, a } = await paginaCM((x) => x.propia);
   const sp = await searchParams;
   const soporteId = enteroUrl(sp.soporte);
@@ -25,12 +26,19 @@ export default async function LegalizarPage({ searchParams }: { searchParams: Pr
       soporteId: s.id, tipo: s.tipo, rubroId: s.rubro.id, fechaGasto: formatFechaIso(s.fechaGasto), valor: s.valor,
       tercero: s.tercero, terceroDoc: s.terceroDoc, detalle: s.detalle, numero: s.numero ?? "", cufe: s.cufe ?? "",
       justificacion: s.justificacion ?? "",
+      fondoId: s.fondo?.id ?? null,
       aplicaciones: s.aplicaciones.map((x) => ({ transferenciaId: x.transferencia.id, valor: x.valor })),
       nombreArchivo: s.archivo?.nombreArchivo ?? null,
     };
   }
 
-  const [ts, rubrosTodos, config] = await Promise.all([transferenciasParaLegalizar(u, soporteId), listarRubros(), obtenerConfig()]);
+  const [ts, rubrosTodos, config, fondosVista] = await Promise.all([
+    transferenciasParaLegalizar(u, soporteId), listarRubros(), obtenerConfig(), inicial?.fondoId ? misFondos(u) : fondosParaLegalizar(u),
+  ]);
+  // Disponible sin contar el soporte que se edita (está EN_REVISION: ya cuenta como gastado).
+  const fondos: FondoOpcion[] = fondosVista
+    .filter((f) => f.activo || f.id === inicial?.fondoId)
+    .map((f) => ({ id: f.id, nombre: f.nombre, esPrincipal: f.esPrincipal, monto: f.monto, disponible: f.saldo.disponible + (inicial && f.id === inicial.fondoId ? inicial.valor : 0) }));
   const rubros = rubrosTodos.filter((r) => r.activo || r.id === inicial?.rubroId).map((r) => ({ id: r.id, nombre: r.nombre }));
 
   return (
@@ -47,6 +55,8 @@ export default async function LegalizarPage({ searchParams }: { searchParams: Pr
           hoy={hoyBogota()}
           inicial={inicial}
           preseleccion={enteroUrl(sp.transferencia)}
+          fondos={fondos}
+          fondoPreseleccion={enteroUrl(sp.fondo)}
           key={soporteId ?? "nuevo"}
         />
       )}

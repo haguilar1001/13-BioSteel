@@ -6,10 +6,15 @@
 //      (solo esas claves: no toca el resto de permisos de cada rol).
 //   4. Rubros del requerimiento (crea los que falten; no renombra ni reactiva).
 //   5. Fila de configuración (plazo 5 días, tope $150.000) si no existe.
+//   6. (Opcional, FONDOS=1) Fondos fijos por ciudad del requerimiento, SOLO si
+//      ya existe un titular con ese nombre (sin distinguir tildes ni mayúsculas;
+//      si hay más de uno, se omite). El principal exige titular de tarjeta madre.
+//      No crea titulares: créelos y vincúlelos en la pantalla primero.
 // No crea titulares, usuarios ni movimientos.
 //
 // Uso:   npm run db:caja-menor
 //        DRY=1 npm run db:caja-menor     (solo reporta, no escribe)
+//        FONDOS=1 npm run db:caja-menor  (además, fondos fijos; requiere la migración de fase 2)
 // Requiere la migración 20261211120000_caja_menor_bink aplicada.
 // ==========================================================
 import "./_env";
@@ -28,6 +33,15 @@ const RUBROS = [
   "Mantenimiento",
   "Otros",
 ];
+
+const FONDOS = [
+  { nombre: "Barranquilla (principal)", ciudad: "Barranquilla", titular: "Andrea Rodríguez Arrieta", monto: 3_000_000, esPrincipal: true },
+  { nombre: "Santa Marta", ciudad: "Santa Marta", titular: "Yeraldin Martínez Pérez", monto: 300_000, esPrincipal: false },
+  { nombre: "Cartagena", ciudad: "Cartagena", titular: "Mercedes Moreno Atencia", monto: 300_000, esPrincipal: false },
+  { nombre: "Cali", ciudad: "Cali", titular: "Nicole Ortega Fernández", monto: 1_000_000, esPrincipal: false },
+  { nombre: "Barranquilla Quirófano", ciudad: "Barranquilla", titular: "Jesny Lombo Santamaría", monto: 400_000, esPrincipal: false },
+];
+const normalizar = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 
 const ROLES_CAJA = ["Contabilidad – Caja menor", "Colaborador – Caja menor"];
 
@@ -90,6 +104,24 @@ async function main() {
   if (!cfg) {
     console.log("   + configuración (plazo 5 días, tope $150.000)");
     if (!DRY) await prisma.configCajaMenor.create({ data: { id: 1, plazoDias: 5, topeSoporte: 150_000 } });
+  }
+
+  // 6) Fondos fijos (opcional)
+  if (process.env.FONDOS === "1") {
+    const titulares = await prisma.titularCajaMenor.findMany({ select: { id: true, nombre: true, esTarjetaMadre: true } });
+    for (const f of FONDOS) {
+      if (await prisma.fondoCajaMenor.findUnique({ where: { nombre: f.nombre } })) { console.log(`   · fondo ${f.nombre} ya existe`); continue; }
+      const t = titulares.filter((x) => normalizar(x.nombre) === normalizar(f.titular));
+      if (t.length !== 1) { console.log(`   · fondo ${f.nombre}: ${t.length === 0 ? "no existe" : "hay varios"} titular "${f.titular}", se omite`); continue; }
+      if (f.esPrincipal && !t[0]!.esTarjetaMadre) { console.log(`   · fondo ${f.nombre}: ${t[0]!.nombre} no está marcado como tarjeta madre, se omite`); continue; }
+      if (f.esPrincipal && (await prisma.fondoCajaMenor.findFirst({ where: { esPrincipal: true } }))) { console.log("   · ya hay fondo principal, se omite"); continue; }
+      console.log(`   + fondo ${f.nombre} (${t[0]!.nombre}, $${f.monto.toLocaleString("es-CO")})`);
+      if (!DRY) {
+        await prisma.fondoCajaMenor.create({
+          data: { nombre: f.nombre, ciudad: f.ciudad, titularId: t[0]!.id, monto: f.monto, umbralPct: 70, esPrincipal: f.esPrincipal, activo: true },
+        });
+      }
+    }
   }
 
   console.log("✅ Listo. Pendiente manual: cuentas Siesa de los rubros, titulares y vincular usuarios.");

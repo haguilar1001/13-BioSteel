@@ -6,6 +6,18 @@
 // - Gerencia (cajamenor.aprobar_tope) aprueba o rechaza SOLO los sobre el tope.
 // - Sobre el tope: dos aprobaciones de personas distintas; nadie revisa lo propio.
 // Todo bajo pg_advisory_xact_lock y auditado.
+// Fase 2:
+// - Un soporte en una relación de legalización VIGENTE no se edita, elimina
+//   ni reversa (hay que anular la relación).
+// - El soporte de un recibo de caja menor digital no se edita ni elimina por
+//   aquí: se anula el recibo (recibos.ts) y se genera uno nuevo.
+// - Avisos (avisos.ts): SOBRE_TOPE al crear/editar sobre el tope y
+//   SOPORTE_RECHAZADO al rechazar, encolados en la misma transacción.
+// - Fondos fijos: con `fondoId` el gasto se imputa al fondo (en vez de a
+//   transferencias): mismo tope, revisión, rechazo y duplicados. Cupo: ver
+//   validarGastoEnFondo (fondos-reglas.ts). Encola FONDO_UMBRAL si toca.
+//   Un soporte en una reposición vigente no se reversa; uno que estuvo en una
+//   reposición no se elimina.
 // ==========================================================
 import "server-only";
 import type { UsuarioConRol } from "@/lib/auth/session";
@@ -14,11 +26,15 @@ import { prisma } from "@/lib/db";
 import { cargarTransferencias, conBloqueo, exigir, exigirTitular, leerConfig, type Tx } from "./acceso";
 import {
   ErrorCajaMenor, archivoObligatorio, claveDuplicado, decidirAprobacion, motivoSchema, parsear, reglaTope,
-  soporteSchema, validarAplicaciones, validarEdicionPorDuenio, validarNoFutura, validarRechazo, validarReversa,
+  soporteSchema, validarAplicaciones, validarEdicionPorDuenio, validarFueraDeRelacion, validarNoFutura, validarRechazo, validarReversa, formatoRecibo,
   type RolRevision, type SoporteDatos, type SoporteInput, type SoporteParaRevision,
 } from "./reglas";
 import { fechaDb, hoyBogota, type EstadoSoporte } from "./saldos";
 import type { ArchivoValidado } from "./archivos";
+import { avisoSobreTope, avisoSoporteRechazado } from "./avisos-reglas";
+import { datosSoporteAviso, encolarAviso } from "./avisos";
+import { avisarUmbralSiToca, fondoParaGasto } from "./fondos";
+import { validarFueraDeReposicion, validarGastoEnFondo } from "./fondos-reglas";
 
 export interface ResultadoSoporte {
   soporteId: number;
@@ -43,8 +59,8 @@ export async function buscarPosibleDuplicado(
   return s ? { id: s.id, titular: s.titular.nombre, fechaGasto: s.fechaGasto, valor: s.valor } : null;
 }
 
-/** Validaciones comunes de crear/editar, dentro de la transacción. */
-async function validarContenido(
+/** Validaciones comunes de crear/editar (también las usa recibos.ts), dentro de la transacción. */
+export async function validarContenido(
   tx: Tx,
   titularId: number,
   d: SoporteDatos,
@@ -61,20 +77,29 @@ async function validarContenido(
   // Al editar se acepta el rubro inactivo si es el mismo que el soporte ya tenía.
   if (!rubro || (!rubro.activo && rubro.id !== rubroActualId)) throw new ErrorCajaMenor("El rubro no existe o está inactivo.");
 
-  // Solo transferencias del MISMO titular; el disponible excluye lo que este soporte ya aplicaba.
-  const ids = d.aplicaciones.map((a) => a.transferenciaId);
-  const ts = await cargarTransferencias({ id: { in: ids }, titularId }, { db: tx, config, excluirSoporteId });
-  validarAplicaciones(d.valor, d.aplicaciones, new Map(ts.map((t) => [t.id, t.saldos.comprometido])));
-
   const avisos: string[] = [];
+  if (d.fondoId != null) {
+    // Gasto de un fondo fijo: el fondo debe ser de la titular; el disponible excluye este mismo soporte.
+    const f = await fondoParaGasto(tx, d.fondoId, excluirSoporteId);
+    avisos.push(...validarGastoEnFondo(f?.fondo ?? null, titularId, d.valor, f?.saldo.disponible ?? 0).avisos);
+  } else {
+    // Solo transferencias del MISMO titular; el disponible excluye lo que este soporte ya aplicaba.
+    const ids = d.aplicaciones.map((a) => a.transferenciaId);
+    const ts = await cargarTransferencias({ id: { in: ids }, titularId }, { db: tx, config, excluirSoporteId });
+    validarAplicaciones(d.valor, d.aplicaciones, new Map(ts.map((t) => [t.id, t.saldos.comprometido])));
+  }
+
   const dup = await buscarPosibleDuplicado(d.terceroDoc, d.numero, excluirSoporteId, tx);
   if (dup) avisos.push(`Posible duplicado: la factura ${d.numero} de este NIT ya está en otro soporte (${dup.titular}).`);
   return { sobreTope, avisos, clave: claveDuplicado(d.terceroDoc, d.numero) };
 }
 
+const MSG_RECIBO_SOLO_DIGITAL = "Un soporte tipo recibo de caja menor solo se crea desde el recibo digital (con firma).";
+
 /**
  * El titular de sesión registra un soporte y lo reparte entre sus transferencias.
- * Queda EN_REVISION. `archivo` obligatorio salvo RECIBO_CAJA_MENOR.
+ * Queda EN_REVISION. `archivo` obligatorio (el tipo RECIBO_CAJA_MENOR no se crea aquí:
+ * solo lo genera `crearRecibo`, en recibos.ts).
  */
 export async function crearSoporte(
   usuario: UsuarioConRol,
@@ -83,6 +108,7 @@ export async function crearSoporte(
   ip?: string | null,
 ): Promise<ResultadoSoporte> {
   const d = parsear(soporteSchema, input);
+  if (d.tipo === "RECIBO_CAJA_MENOR") throw new ErrorCajaMenor(MSG_RECIBO_SOLO_DIGITAL);
   const r = await conBloqueo(async (tx) => {
     const titular = await exigirTitular(usuario, tx);
     const v = await validarContenido(tx, titular.id, d, !!archivo);
@@ -102,10 +128,13 @@ export async function crearSoporte(
         justificacion: d.justificacion ?? null,
         sobreTope: v.sobreTope,
         registradoPorId: usuario.id,
+        fondoId: d.fondoId ?? null,
         aplicaciones: { create: d.aplicaciones.map((a) => ({ transferenciaId: a.transferenciaId, valor: a.valor })) },
       },
     });
     if (archivo) await tx.archivoCajaMenor.create({ data: { soporteId: s.id, ...archivo, subidoPorId: usuario.id } });
+    if (v.sobreTope) await encolarAviso(tx, avisoSobreTope(await datosSoporteAviso(tx, s.id), hoyBogota()));
+    if (d.fondoId != null) await avisarUmbralSiToca(tx, d.fondoId);
     return { soporteId: s.id, sobreTope: v.sobreTope, avisos: v.avisos };
   });
   await auditar({
@@ -119,10 +148,18 @@ async function cargarSoporteDelDuenio(tx: Tx, usuario: UsuarioConRol, soporteId:
   const titular = await exigirTitular(usuario, tx);
   const s = await tx.soporteCajaMenor.findUnique({
     where: { id: soporteId },
-    include: { aplicaciones: { select: { transferenciaId: true, valor: true } }, archivo: { select: { id: true } } },
+    include: {
+      aplicaciones: { select: { transferenciaId: true, valor: true } }, archivo: { select: { id: true } },
+      relacion: { select: { consecutivo: true } }, recibo: { select: { numero: true } },
+      _count: { select: { itemsRelaciones: true, itemsReposiciones: true } },
+    },
   });
   // Mismo mensaje si no existe o es de otro: no revela soportes ajenos.
   if (!s || s.titularId !== titular.id) throw new ErrorCajaMenor("El soporte no existe.");
+  validarFueraDeRelacion(s.relacion);
+  if (s.recibo) {
+    throw new ErrorCajaMenor(`Este soporte es el recibo ${formatoRecibo(s.recibo.numero)}: para corregirlo, anule el recibo y genere uno nuevo.`);
+  }
   validarEdicionPorDuenio(s.estado as EstadoSoporte);
   return { titular, s };
 }
@@ -142,6 +179,8 @@ export async function editarSoporte(
   const d = parsear(soporteSchema, input);
   const r = await conBloqueo(async (tx) => {
     const { titular, s } = await cargarSoporteDelDuenio(tx, usuario, soporteId);
+    // Los ya existentes tipo recibo se siguen editando; no se convierte otro tipo en recibo.
+    if (d.tipo === "RECIBO_CAJA_MENOR" && s.tipo !== "RECIBO_CAJA_MENOR") throw new ErrorCajaMenor(MSG_RECIBO_SOLO_DIGITAL);
     const v = await validarContenido(tx, titular.id, d, !!archivo || s.archivo != null, soporteId, s.rubroId);
     await tx.aplicacionSoporteCajaMenor.deleteMany({ where: { soporteId } });
     await tx.soporteCajaMenor.update({
@@ -161,14 +200,18 @@ export async function editarSoporte(
         sobreTope: v.sobreTope,
         aprobContabilidadPorId: null, aprobContabilidadEn: null,
         aprobGerenciaPorId: null, aprobGerenciaEn: null,
+        fondoId: d.fondoId ?? null,
         aplicaciones: { create: d.aplicaciones.map((a) => ({ transferenciaId: a.transferenciaId, valor: a.valor })) },
       },
     });
+    if (d.fondoId != null) await avisarUmbralSiToca(tx, d.fondoId);
     if (archivo) {
       await tx.archivoCajaMenor.deleteMany({ where: { soporteId } });
       await tx.archivoCajaMenor.create({ data: { soporteId, ...archivo, subidoPorId: usuario.id } });
     }
-    const antes = { tipo: s.tipo, rubroId: s.rubroId, fechaGasto: s.fechaGasto, valor: s.valor, tercero: s.tercero, terceroDoc: s.terceroDoc,
+    // Editar borra la aprobación de Gerencia: si sigue sobre el tope, Gerencia debe volver a verlo.
+    if (v.sobreTope) await encolarAviso(tx, avisoSobreTope(await datosSoporteAviso(tx, soporteId), hoyBogota()));
+    const antes = { fondoId: s.fondoId, tipo: s.tipo, rubroId: s.rubroId, fechaGasto: s.fechaGasto, valor: s.valor, tercero: s.tercero, terceroDoc: s.terceroDoc,
       numero: s.numero, aplicaciones: s.aplicaciones, aprobContabilidadPorId: s.aprobContabilidadPorId, aprobGerenciaPorId: s.aprobGerenciaPorId };
     return { soporteId, sobreTope: v.sobreTope, avisos: v.avisos, antes };
   });
@@ -183,6 +226,9 @@ export async function editarSoporte(
 export async function eliminarSoporte(usuario: UsuarioConRol, soporteId: number, ip?: string | null): Promise<void> {
   const antes = await conBloqueo(async (tx) => {
     const { s } = await cargarSoporteDelDuenio(tx, usuario, soporteId);
+    // Estuvo en una relación (anulada): se conserva como historia de esa relación.
+    if (s._count.itemsRelaciones > 0) throw new ErrorCajaMenor("El soporte estuvo en una relación de legalización y no se puede eliminar.");
+    if (s._count.itemsReposiciones > 0) throw new ErrorCajaMenor("El soporte estuvo en una reposición de fondo y no se puede eliminar.");
     await tx.soporteCajaMenor.delete({ where: { id: soporteId } });
     return { tipo: s.tipo, valor: s.valor, tercero: s.tercero, terceroDoc: s.terceroDoc, numero: s.numero, fechaGasto: s.fechaGasto, aplicaciones: s.aplicaciones };
   });
@@ -271,6 +317,8 @@ export async function rechazarSoporte(
       where: { id: soporteId },
       data: { estado: "RECHAZADO", motivoRechazo: m, rechazadoPorId: usuario.id, rechazadoEn: new Date() },
     });
+    // Después del update: los saldos del aviso ya reflejan el saldo devuelto.
+    await encolarAviso(tx, avisoSoporteRechazado(await datosSoporteAviso(tx, soporteId, m), hoyBogota()));
     return s.valor;
   });
   await auditar({
@@ -297,8 +345,13 @@ export async function reversarSoporte(
     validarReversa(s, usuario.id);
     const previo = await tx.soporteCajaMenor.findUniqueOrThrow({
       where: { id: soporteId },
-      select: { aprobContabilidadPorId: true, aprobContabilidadEn: true, aprobGerenciaPorId: true, aprobGerenciaEn: true },
+      select: {
+        aprobContabilidadPorId: true, aprobContabilidadEn: true, aprobGerenciaPorId: true, aprobGerenciaEn: true,
+        relacion: { select: { consecutivo: true } }, reposicion: { select: { consecutivo: true } },
+      },
     });
+    validarFueraDeRelacion(previo.relacion);
+    validarFueraDeReposicion(previo.reposicion);
     await tx.soporteCajaMenor.update({
       where: { id: soporteId },
       data: { estado: "EN_REVISION", aprobContabilidadPorId: null, aprobContabilidadEn: null, aprobGerenciaPorId: null, aprobGerenciaEn: null },
@@ -307,6 +360,7 @@ export async function reversarSoporte(
   });
   await auditar({
     usuarioId: usuario.id, accion: "cajamenor.soporte.reversar", entidad: "SoporteCajaMenor", entidadId: soporteId, ip,
-    valorAnterior: { estado: "APROBADO", ...antes }, valorNuevo: { estado: "EN_REVISION", motivo: m },
+    valorAnterior: { estado: "APROBADO", aprobContabilidadPorId: antes.aprobContabilidadPorId, aprobContabilidadEn: antes.aprobContabilidadEn,
+      aprobGerenciaPorId: antes.aprobGerenciaPorId, aprobGerenciaEn: antes.aprobGerenciaEn }, valorNuevo: { estado: "EN_REVISION", motivo: m },
   });
 }
