@@ -1,5 +1,6 @@
 // Cambiar contraseña propia (cualquier usuario autenticado).
 "use client";
+import Link from "next/link";
 import { useActionState } from "react";
 import { cambiarClaveAction, type CambioState } from "./actions";
 import { PasswordInput } from "@/components/PasswordInput";
@@ -34,7 +35,7 @@ export default function CambiarClavePage() {
             <PasswordInput id="confirmar" name="confirmar" autoComplete="new-password" required />
           </div>
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 6 }}>
-            <a className="btn" href="/dashboard">Cancelar</a>
+            <Link className="btn" href="/">Cancelar</Link>
             <button type="submit" className="btn primary" disabled={pending}>
               {pending ? "Guardando…" : "Cambiar contraseña"}
             </button>

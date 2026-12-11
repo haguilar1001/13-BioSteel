@@ -129,7 +129,7 @@ export function SideNav({
         {/* Encabezado: logo + colapsar (o cerrar en el cajón) */}
         <div className={`side-head${angosto ? " angosto" : ""}`}>
           {!angosto && (
-            <Link href="/dashboard" className="side-logo" aria-label="Inicio">
+            <Link href="/" className="side-logo" aria-label="Inicio">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/BIOSTEEL.png" alt="BioSteel de Colombia S.A.S" />
             </Link>
@@ -230,7 +230,7 @@ export function SideNav({
 
       {/* CELULAR: barra superior + cajón */}
       <header className="topbar-mobile">
-        <Link href="/dashboard" className="side-logo" aria-label="Inicio">
+        <Link href="/" className="side-logo" aria-label="Inicio">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/BIOSTEEL.png" alt="BioSteel de Colombia S.A.S" />
         </Link>
