@@ -61,6 +61,15 @@ export const PERMISOS = [
   { clave: "carga.cirugias", modulo: "Cargas", descripcion: "Cargar Consulta de Cirugía Diaria" },
   { clave: "carga.capacitaciones", modulo: "Cargas", descripcion: "Cargar el Consolidado de Capacitaciones (Gestión Humana)" },
   { clave: "carga.nomina", modulo: "Cargas", descripcion: "Cargar la Nómina (costo de personal)" },
+  // --- Caja menor Bink. "Mi caja menor" depende de estar vinculado como titular
+  //     (TitularCajaMenor.usuarioId), no de un permiso: cualquier rol la ve si es titular.
+  //     `cajamenor.propia` solo marca el rol que vive en ese módulo (menú y aterrizaje). ---
+  { clave: "cajamenor.propia", modulo: "Caja menor", descripcion: "Usar Mi caja menor (legalizar y reintegrar lo propio)" },
+  { clave: "cajamenor.ver", modulo: "Caja menor", descripcion: "Ver el tablero y los movimientos de todos los titulares; exportar" },
+  { clave: "cajamenor.gestionar", modulo: "Caja menor", descripcion: "Registrar transferencias, saldos iniciales y reintegros; conciliar reintegros" },
+  { clave: "cajamenor.revisar", modulo: "Caja menor", descripcion: "Aprobar, rechazar y reversar soportes (Contabilidad)" },
+  { clave: "cajamenor.aprobar_tope", modulo: "Caja menor", descripcion: "Aprobar o rechazar soportes sobre el tope (Gerencia)" },
+  { clave: "cajamenor.configurar", modulo: "Caja menor", descripcion: "Configurar rubros, parámetros y titulares de caja menor" },
 ] as const satisfies readonly PermisoDef[];
 
 export type PermisoClave = (typeof PERMISOS)[number]["clave"];
@@ -71,6 +80,10 @@ export const ROLES_BASE = [
   { nombre: "Gerente", sistema: true },
   { nombre: "Tesorería / Cartera", sistema: true },
   { nombre: "Vendedor", sistema: true },
+  // Caja menor Bink. Un usuario tiene UN rol: estos roles sirven a quien solo usa
+  // este módulo. A un rol existente se le suman los permisos desde Administración → Roles.
+  { nombre: "Contabilidad – Caja menor", sistema: true },
+  { nombre: "Colaborador – Caja menor", sistema: true },
 ] as const;
 
 export type RolNombre = (typeof ROLES_BASE)[number]["nombre"];
@@ -99,6 +112,8 @@ export const MATRIZ_ROLES: Record<RolNombre, Partial<Record<PermisoClave, Alcanc
     "carga.inv.bodegas": T, "carga.inv.balance": T, "carga.inv.movimientos": T,
     "carga.encuestas": T, "carga.cirugias": T, "carga.capacitaciones": T, "carga.nomina": T,
     "asistencia.manage": T, "capacitaciones.view": T, "capacitaciones.manage": T,
+    "cajamenor.propia": T, "cajamenor.ver": T, "cajamenor.gestionar": T, "cajamenor.revisar": T,
+    "cajamenor.aprobar_tope": T, "cajamenor.configurar": T,
   },
   Gerente: {
     "dashboard.view": T, "cartera.view": T, "recaudo.create": N, "cxp.view": T,
@@ -108,6 +123,9 @@ export const MATRIZ_ROLES: Record<RolNombre, Partial<Record<PermisoClave, Alcanc
     "compras.view": T, "pedidos.view": T,
     "asistencia.manage": T, "capacitaciones.view": T, "capacitaciones.manage": T,
     "usuario.manage": N, "rol.manage": N, "parametro.manage": N, "auditoria.view": T,
+    // Gerencia: consulta todo y aprueba/rechaza SOLO soportes sobre el tope.
+    "cajamenor.ver": T, "cajamenor.aprobar_tope": T,
+    "cajamenor.gestionar": N, "cajamenor.revisar": N, "cajamenor.configurar": N,
   },
   "Tesorería / Cartera": {
     "dashboard.view": T, "cartera.view": T, "recaudo.create": T, "cxp.view": T,
@@ -123,5 +141,16 @@ export const MATRIZ_ROLES: Record<RolNombre, Partial<Record<PermisoClave, Alcanc
     "inventario.view": N, "inventario.manage": N, "osteo.view": N, "ventas.manage": N,
     "compras.view": N, "pedidos.view": N,
     "usuario.manage": N, "rol.manage": N, "parametro.manage": N, "auditoria.view": N,
+  },
+  // Titular de la tarjeta madre: gestiona y revisa toda la caja menor, sin el
+  // resto de la plataforma (sin dashboard.view: aterriza en /caja-menor).
+  "Contabilidad – Caja menor": {
+    "cajamenor.propia": T, "cajamenor.ver": T, "cajamenor.gestionar": T,
+    "cajamenor.revisar": T, "cajamenor.configurar": T, "cajamenor.aprobar_tope": N,
+  },
+  // Colaborador con tarjeta Bink que solo usa este módulo. Ve únicamente lo suyo
+  // (filtro por titular de sesión en el servidor).
+  "Colaborador – Caja menor": {
+    "cajamenor.propia": T,
   },
 };

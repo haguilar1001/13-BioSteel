@@ -7,6 +7,7 @@
 import "server-only";
 import { prisma } from "@/lib/db";
 import { puede } from "@/lib/rbac/authorize";
+import { accesoCajaMenor } from "@/lib/negocio/caja-menor/acceso";
 import type { UsuarioConRol } from "@/lib/auth/session";
 import type { PermisoClave } from "@/lib/rbac/permissions";
 import { ADMIN_SECCIONES } from "./admin/_nav";
@@ -20,6 +21,8 @@ export interface MenuItemDef {
   permisosOr?: PermisoClave[];
   /** Encabezado dentro del desplegable del grupo (agrupa ítems relacionados). */
   seccion?: string;
+  /** Visible si el usuario tiene CUALQUIER acceso a caja menor (titular o permisos cajamenor.*), sin importar su rol. */
+  acceso?: "cajamenor";
 }
 export interface MenuGrupoDef { id: string; label: string; icon: string; items: MenuItemDef[]; }
 
@@ -85,6 +88,10 @@ export const MENU_BASE: MenuGrupoDef[] = [
     { href: "/osteosintesis/conciliacion", label: "⚖️ Conciliación", permiso: "osteo.view", seccion: "Material" },
     { href: "/osteosintesis/recepcion", label: "📋 Recepción Técnica", permiso: "recepcion.view", seccion: "Recepción Técnica" },
   ] },
+  // Al final para no mover el orden por defecto de los grupos ya personalizados.
+  { id: "cajamenor", label: "Caja menor", icon: "💼", items: [
+    { href: "/caja-menor", label: "💼 Caja menor", permiso: "cajamenor.propia", acceso: "cajamenor" },
+  ] },
 ];
 
 export const ADMIN_GRUPO = { id: "admin", label: "Administración", icon: "⚙️" };
@@ -102,6 +109,7 @@ export async function construirMenu(usuario: UsuarioConRol): Promise<Grupo[]> {
   const iCfg = new Map(itemsCfg.map((i) => [i.href, i]));
 
   // Ítems efectivos con grupo y orden resueltos, filtrados por permiso y visible.
+  let accesoCM: boolean | undefined;
   interface Eff { href: string; label: string; grupo: string; orden: number; seccion?: string }
   const eff: Eff[] = [];
   for (let gi = 0; gi < MENU_BASE.length; gi++) {
@@ -113,7 +121,12 @@ export async function construirMenu(usuario: UsuarioConRol): Promise<Grupo[]> {
       // Visible si tiene el permiso del ítem, o cualquiera de `permisosOr` (OR).
       const claves = it.permisosOr ?? [it.permiso];
       let visible = false;
-      for (const clave of claves) { if (await puede(usuario, clave)) { visible = true; break; } }
+      if (it.acceso === "cajamenor") {
+        accesoCM ??= (await accesoCajaMenor(usuario)).alguno;
+        visible = accesoCM;
+      } else {
+        for (const clave of claves) { if (await puede(usuario, clave)) { visible = true; break; } }
+      }
       if (!visible) continue;
       eff.push({ href: it.href, label: cfg?.label || it.label, grupo: cfg?.grupoClave || g.id, orden: cfg?.orden ?? gi * 100 + ii, seccion: it.seccion });
     }

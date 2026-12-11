@@ -41,6 +41,8 @@
     "test": "node --import tsx --conditions=react-server --test \"src/**/*.test.ts\"",
     "db:inventario-osteo": "node --max-old-space-size=8192 --import tsx --conditions=react-server prisma/set-inventario-osteo.ts",
     "db:permisos": "tsx prisma/set-permisos.ts",
+    "db:caja-menor": "tsx prisma/set-caja-menor.ts",
+    "db:prueba-caja-menor": "node --import tsx --conditions=react-server prisma/prueba-caja-menor.ts",
     "db:asistencia": "tsx prisma/set-asistencia.ts",
     "db:capacitaciones": "node --import tsx --conditions=react-server prisma/set-capacitaciones.ts",
     "db:ventas-recalcular": "node --max-old-space-size=8192 node_modules/tsx/dist/cli.mjs prisma/set-ventas-recalcular.ts",

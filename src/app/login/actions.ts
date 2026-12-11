@@ -14,6 +14,7 @@ import { estaBloqueado, registrarFallo, reiniciarFallos } from "@/lib/auth/locko
 import { verificarTotp } from "@/lib/auth/mfa";
 import { consumir } from "@/lib/auth/rate-limit";
 import { auditar } from "@/lib/audit/log";
+import { destinoInicial } from "@/server/auth-context";
 
 export interface LoginState {
   error?: string;
@@ -22,10 +23,17 @@ export interface LoginState {
 
 const ERROR_GENERICO = "Credenciales inválidas."; // no revela si el usuario existe
 
-/** Evita open-redirect: solo rutas internas. */
-function destinoSeguro(next: FormDataEntryValue | null): string {
+/**
+ * Evita open-redirect: solo rutas internas ("/algo"). Rechaza "//host",
+ * "/\\host" (el navegador lo trata como "//") y caracteres de control.
+ * Sin `next` útil (vacío, "/" o "/dashboard", que es el valor por defecto del
+ * formulario) se usa `porDefecto`: la página de inicio según el rol.
+ */
+function destinoSeguro(next: FormDataEntryValue | null, porDefecto: string): string {
   const s = typeof next === "string" ? next : "";
-  return s.startsWith("/") && !s.startsWith("//") ? s : "/dashboard";
+  const interna = s.startsWith("/") && !s.startsWith("//") && !s.includes("\\") && !/[\u0000-\u001f\u007f]/.test(s);
+  if (!interna || s === "/" || s === "/dashboard") return porDefecto;
+  return s;
 }
 
 export async function loginAction(_prev: LoginState, formData: FormData): Promise<LoginState> {
@@ -49,7 +57,7 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
   }
   const { email, password, totp } = parsed.data;
 
-  const usuario = await prisma.usuario.findUnique({ where: { email } });
+  const usuario = await prisma.usuario.findUnique({ where: { email }, include: { rol: true } });
 
   // 3) Verificación (respuesta genérica ante cualquier fallo)
   if (!usuario || !usuario.activo) {
@@ -93,7 +101,8 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
 
   await auditar({ usuarioId: usuario.id, accion: "usuario.login.exito", entidad: "Usuario", entidadId: usuario.id, ip });
 
-  redirect(destinoSeguro(formData.get("next")));
+  // Rol "Colaborador – Caja menor" (sin dashboard) aterriza en /caja-menor.
+  redirect(destinoSeguro(formData.get("next"), await destinoInicial(usuario)));
 }
 
 /** Cierre de sesión. */

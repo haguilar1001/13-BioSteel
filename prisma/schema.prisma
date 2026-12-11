@@ -212,6 +212,17 @@ model Usuario {
   pagosCreados    Pago[]
   novedadesInv    NovedadInventario[]
 
+  // Caja menor Bink
+  titularCajaMenor      TitularCajaMenor?
+  cmTransfRegistradas   TransferenciaCajaMenor[] @relation("cmTransfRegistradaPor")
+  cmSoportesRegistrados SoporteCajaMenor[]       @relation("cmSoporteRegistradoPor")
+  cmSoportesAprobC      SoporteCajaMenor[]       @relation("cmSoporteAprobContabilidad")
+  cmSoportesAprobG      SoporteCajaMenor[]       @relation("cmSoporteAprobGerencia")
+  cmSoportesRechazados  SoporteCajaMenor[]       @relation("cmSoporteRechazadoPor")
+  cmReintRegistrados    ReintegroCajaMenor[]     @relation("cmReintegroRegistradoPor")
+  cmReintConciliados    ReintegroCajaMenor[]     @relation("cmReintegroConciliadoPor")
+  cmArchivosSubidos     ArchivoCajaMenor[]       @relation("cmArchivoSubidoPor")
+
   @@index([rolId])
 }
 
@@ -1910,4 +1921,209 @@ model MetaIndicador {
   descripcion    String   @default("")
   actualizadoEn  DateTime @updatedAt
   actualizadoPor String   @default("")
+}
+
+// ==========================================================
+// CAJA MENOR BINK (fase 1)
+// La tarjeta madre (Contabilidad) transfiere anticipos a la tarjeta Bink de
+// cada titular; el titular legaliza con soportes y reintegra sobrantes.
+// Saldos y estado de cada transferencia se CALCULAN (no se guardan): ver
+// src/lib/negocio/caja-menor/saldos.ts. Valores en pesos enteros.
+// Los bytes de soportes/comprobantes viven en ArchivoCajaMenor (tabla aparte):
+// los listados nunca los cargan.
+// ==========================================================
+
+enum OrigenTransferenciaCM {
+  MANUAL
+  EXTRACTO // fase 2: cargue del extracto Bink
+  SALDO_INICIAL // saldo pendiente por titular al corte (31-oct-2026)
+}
+
+enum TipoSoporteCM {
+  RECIBO_CAJA_MENOR
+  FACTURA_ELECTRONICA
+  CUENTA_COBRO
+}
+
+enum EstadoSoporteCM {
+  EN_REVISION
+  APROBADO
+  RECHAZADO
+}
+
+/// Titular de tarjeta Bink. Puede existir sin usuario (para cargar saldos
+/// iniciales y transferencias antes de crearle acceso). Un usuario es titular
+/// de a lo sumo una tarjeta. Quien tiene titular vinculado ve "Mi caja menor".
+model TitularCajaMenor {
+  id             Int      @id @default(autoincrement())
+  nombre         String   @unique
+  documento      String? // CC del titular (opcional)
+  /// Nombre como aparece en el extracto Bink (fase 2: cruce automático).
+  nombreExtracto String?
+  /// Titular de la tarjeta madre (Contabilidad): sus gastos directos se registran a su nombre.
+  esTarjetaMadre Boolean  @default(false)
+  activo         Boolean  @default(true) // inactivo = no recibe transferencias nuevas
+  usuario        Usuario? @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
+  usuarioId      Int?     @unique
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  transferencias TransferenciaCajaMenor[]
+  soportes       SoporteCajaMenor[]
+  reintegros     ReintegroCajaMenor[]
+}
+
+/// Transferencia (anticipo) de la tarjeta madre al titular. No se borra:
+/// el consecutivo CM-AAAA-NNNN no tiene saltos ni se reutiliza.
+model TransferenciaCajaMenor {
+  id              Int                   @id @default(autoincrement())
+  consecutivo     String                @unique // CM-AAAA-NNNN (AAAA = año de la fecha)
+  titular         TitularCajaMenor      @relation(fields: [titularId], references: [id], onDelete: Restrict)
+  titularId       Int
+  fecha           DateTime              @db.Date // fecha del movimiento en Bink
+  valor           Int // pesos, > 0, sin tope
+  refBink         String? // ID de referencia que muestra la app Bink
+  concepto        String
+  origen          OrigenTransferenciaCM @default(MANUAL)
+  registradoPor   Usuario?              @relation("cmTransfRegistradaPor", fields: [registradoPorId], references: [id], onDelete: SetNull)
+  registradoPorId Int?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  aplicaciones AplicacionSoporteCajaMenor[]
+  reintegros   ReintegroCajaMenor[]
+  comprobante  ArchivoCajaMenor?
+
+  @@index([titularId, fecha])
+  @@index([fecha])
+}
+
+/// Rubro del gasto, con su cuenta contable de Siesa. No se borra si tiene soportes: se desactiva.
+model RubroCajaMenor {
+  id          Int      @id @default(autoincrement())
+  nombre      String   @unique
+  cuentaSiesa String   @default("")
+  orden       Int      @default(0)
+  activo      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  soportes SoporteCajaMenor[]
+}
+
+/// Soporte de legalización. Se reparte entre una o varias transferencias del
+/// MISMO titular (AplicacionSoporteCajaMenor); la suma de aplicaciones = valor.
+model SoporteCajaMenor {
+  id              Int              @id @default(autoincrement())
+  titular         TitularCajaMenor @relation(fields: [titularId], references: [id], onDelete: Restrict)
+  titularId       Int
+  tipo            TipoSoporteCM
+  rubro           RubroCajaMenor   @relation(fields: [rubroId], references: [id], onDelete: Restrict)
+  rubroId         Int
+  fechaGasto      DateTime         @db.Date
+  valor           Int
+  tercero         String // a quién se pagó
+  terceroDoc      String // NIT o cédula, como se escribió
+  detalle         String
+  numero          String? // número de la factura / cuenta de cobro
+  cufe            String?
+  /// "DOCNORM|NUMNORM" cuando hay número: detecta posibles duplicados (aviso, no bloqueo).
+  claveDuplicado  String?
+  justificacion   String? // obligatoria si valor > tope
+  sobreTope       Boolean          @default(false)
+  estado          EstadoSoporteCM  @default(EN_REVISION)
+  registradoPor   Usuario?         @relation("cmSoporteRegistradoPor", fields: [registradoPorId], references: [id], onDelete: SetNull)
+  registradoPorId Int?
+
+  aprobContabilidadPor   Usuario?  @relation("cmSoporteAprobContabilidad", fields: [aprobContabilidadPorId], references: [id], onDelete: SetNull)
+  aprobContabilidadPorId Int?
+  aprobContabilidadEn    DateTime?
+  aprobGerenciaPor       Usuario?  @relation("cmSoporteAprobGerencia", fields: [aprobGerenciaPorId], references: [id], onDelete: SetNull)
+  aprobGerenciaPorId     Int?
+  aprobGerenciaEn        DateTime?
+  rechazadoPor           Usuario?  @relation("cmSoporteRechazadoPor", fields: [rechazadoPorId], references: [id], onDelete: SetNull)
+  rechazadoPorId         Int?
+  rechazadoEn            DateTime?
+  motivoRechazo          String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  aplicaciones AplicacionSoporteCajaMenor[]
+  archivo      ArchivoCajaMenor?
+
+  @@index([titularId, estado])
+  @@index([estado, sobreTope])
+  @@index([claveDuplicado])
+  @@index([rubroId])
+}
+
+/// Parte de un soporte aplicada a una transferencia.
+model AplicacionSoporteCajaMenor {
+  id              Int                    @id @default(autoincrement())
+  soporte         SoporteCajaMenor       @relation(fields: [soporteId], references: [id], onDelete: Cascade)
+  soporteId       Int
+  transferencia   TransferenciaCajaMenor @relation(fields: [transferenciaId], references: [id], onDelete: Restrict)
+  transferenciaId Int
+  valor           Int
+
+  @@unique([soporteId, transferenciaId])
+  @@index([transferenciaId])
+}
+
+/// Reintegro del sobrante a la tarjeta madre. Cuenta de inmediato en el saldo;
+/// `conciliado` marca el cruce posterior con el extracto Bink.
+model ReintegroCajaMenor {
+  id              Int                    @id @default(autoincrement())
+  titular         TitularCajaMenor       @relation(fields: [titularId], references: [id], onDelete: Restrict)
+  titularId       Int
+  transferencia   TransferenciaCajaMenor @relation(fields: [transferenciaId], references: [id], onDelete: Restrict)
+  transferenciaId Int
+  fecha           DateTime               @db.Date
+  valor           Int
+  referencia      String?
+  conciliado      Boolean                @default(false)
+  conciliadoPor   Usuario?               @relation("cmReintegroConciliadoPor", fields: [conciliadoPorId], references: [id], onDelete: SetNull)
+  conciliadoPorId Int?
+  conciliadoEn    DateTime?
+  registradoPor   Usuario?               @relation("cmReintegroRegistradoPor", fields: [registradoPorId], references: [id], onDelete: SetNull)
+  registradoPorId Int?
+  createdAt       DateTime               @default(now())
+
+  comprobante ArchivoCajaMenor?
+
+  @@index([titularId, fecha])
+  @@index([transferenciaId])
+}
+
+/// Bytes de soportes y comprobantes (foto o PDF). Exactamente UNA de las tres
+/// referencias va llena (CHECK en la migración). Tipo validado por bytes mágicos.
+model ArchivoCajaMenor {
+  id              Int                     @id @default(autoincrement())
+  soporte         SoporteCajaMenor?       @relation(fields: [soporteId], references: [id], onDelete: Cascade)
+  soporteId       Int?                    @unique
+  transferencia   TransferenciaCajaMenor? @relation(fields: [transferenciaId], references: [id], onDelete: Cascade)
+  transferenciaId Int?                    @unique
+  reintegro       ReintegroCajaMenor?     @relation(fields: [reintegroId], references: [id], onDelete: Cascade)
+  reintegroId     Int?                    @unique
+  nombreArchivo   String
+  mime            String // image/jpeg | image/png | image/webp | application/pdf
+  tamano          Int
+  contenido       Bytes
+  subidoPor       Usuario?                @relation("cmArchivoSubidoPor", fields: [subidoPorId], references: [id], onDelete: SetNull)
+  subidoPorId     Int?
+  subidoEn        DateTime                @default(now())
+}
+
+/// Parámetros del módulo (fila única, id = 1).
+model ConfigCajaMenor {
+  id               Int       @id @default(1)
+  plazoDias        Int       @default(5)
+  topeSoporte      Int       @default(150000)
+  /// Encabezado del PDF del recibo de caja menor (fase 2). Serie FOR-CONT, código por asignar.
+  formatoCodigo    String    @default("")
+  formatoVersion   String    @default("1")
+  formatoFecha     DateTime? @db.Date
+  actualizadoEn    DateTime  @updatedAt
+  actualizadoPorId Int?
 }

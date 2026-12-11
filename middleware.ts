@@ -26,9 +26,21 @@ export function middleware(request: NextRequest) {
   // Si ya autenticado, no mostrar /login
   if (pathname === "/login" && tieneSesion) {
     const url = request.nextUrl.clone();
-    url.pathname = "/dashboard";
+    url.pathname = "/";
     url.search = "";
     return NextResponse.redirect(url);
+  }
+
+  // Archivos de caja menor (imagen/PDF): los muestran <img>/<iframe> del MISMO origen en la
+  // bandeja de revisión. La ruta fija su propia CSP (sandbox) y esta respuesta debe poder
+  // enmarcarse desde el mismo origen: sin la CSP de página (frame-ancestors none) ni X-Frame-Options DENY.
+  if (pathname.startsWith("/api/caja-menor/archivo/")) {
+    const r = NextResponse.next();
+    r.headers.set("X-Content-Type-Options", "nosniff");
+    r.headers.set("X-Frame-Options", "SAMEORIGIN");
+    r.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    if (esProd) r.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
+    return r;
   }
 
   // --- CSP con nonce ---

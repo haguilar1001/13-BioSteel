@@ -656,3 +656,40 @@ td.r, th.r { text-align: right; }
 
   @page { size: A4 landscape; margin: 12mm; }
 }
+
+/* ===================== CAJA MENOR (móvil primero) ===================== */
+.cm-lista { display: flex; flex-direction: column; gap: 8px; }
+.cm-item { display: block; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 10px 12px; background: var(--surface); color: var(--ink); text-decoration: none; }
+a.cm-enlace:hover { border-color: var(--brand-soft); background: var(--brand-tint); }
+.cm-item.cm-sel { border-color: var(--brand); background: var(--brand-tint); }
+.cm-item.cm-vencida { border-color: var(--bad); background: var(--bad-t); }
+.cm-fila { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 2px; }
+.cm-nota { font-size: 12px; color: var(--muted); }
+.cm-error { font-size: 12.5px; color: var(--bad); background: var(--bad-t); border-radius: var(--r-sm); padding: 6px 10px; margin: 6px 0; }
+.cm-saludo { font-size: 15px; }
+.cm-check { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 13px; text-transform: none; letter-spacing: 0; color: var(--ink); font-weight: 400; }
+.cm-check input { margin-top: 3px; width: 18px; height: 18px; }
+.btn.cm-compacto { padding: 4px 10px; font-size: 12px; }
+.btn.cm-peligro { background: var(--bad); border-color: var(--bad); color: #fff; }
+.btn.cm-peligro:hover { background: #b83a3a; border-color: #b83a3a; }
+.cm-acciones { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-start; margin-top: 8px; }
+.cm-inline { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0; }
+.cm-inline input:not([type="hidden"]):not([type="checkbox"]), .cm-inline select { border: 1px solid var(--line); background: var(--canvas); color: var(--ink); border-radius: var(--r-sm); padding: 6px 9px; font-size: 13px; font-family: inherit; }
+.cm-inline .alert { width: 100%; margin: 0; }
+.cm-inline-campos { align-items: center; }
+.cm-archivo-botones { display: flex; gap: 8px; flex-wrap: wrap; }
+.cm-oculto-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+.cm-archivo { position: relative; }
+.card .field textarea { border: 1px solid var(--line); background: var(--canvas); color: var(--ink); border-radius: var(--r-sm); padding: 9px 11px; font-size: 14px; font-family: inherit; resize: vertical; }
+.card .field textarea:focus { outline: 2px solid var(--brand-soft); border-color: var(--brand); }
+.cm-revision { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(300px, 1fr); }
+.cm-revision-visor { background: var(--canvas); padding: 10px; border-right: 1px solid var(--line); min-height: 240px; }
+.cm-visor img { max-width: 100%; max-height: 70vh; display: block; margin: 0 auto 6px; border-radius: var(--r-sm); }
+.cm-visor iframe { width: 100%; height: 70vh; border: 1px solid var(--line); border-radius: var(--r-sm); background: #fff; }
+table.cm-datos { margin-top: 8px; }
+table.cm-datos th { background: none; text-transform: none; letter-spacing: 0; color: var(--muted); padding: 5px 8px 5px 0; vertical-align: top; width: 110px; }
+table.cm-datos td { padding: 5px 0; border-bottom: 1px solid var(--line); }
+@media (max-width: 760px) {
+  .cm-revision { grid-template-columns: 1fr; }
+  .cm-revision-visor { border-right: 0; border-bottom: 1px solid var(--line); }
+}
