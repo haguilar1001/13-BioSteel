@@ -57,6 +57,9 @@ export default async function VentasPage({ searchParams }: { searchParams: Promi
   const mesesDisponibles = mesesAct.filter((m) => m.venta > 0).map((m) => m.mes);
 
   const totalAnt = mesesAnt.reduce((s, m) => s + m.venta, 0);
+  // Total de la tabla: suma de los meses del año, sin importar el mes elegido
+  // (el filtro de mes solo cambia los KPIs y la venta por día).
+  const totalAct = mesesAct.reduce((s, m) => s + m.venta, 0);
 
   // Meses transcurridos: no comparar contra el año anterior los meses que aún
   // no han pasado (evita difs y % engañosos, p. ej. −100 %).
@@ -185,7 +188,7 @@ export default async function VentasPage({ searchParams }: { searchParams: Promi
                 })}
                 <tr className="fila-total">
                   <td style={{ fontWeight: 800 }}>Total</td>
-                  <td className="r num" style={{ fontWeight: 800 }}><Monto value={kpi.venta} /></td>
+                  <td className="r num" style={{ fontWeight: 800 }}><Monto value={totalAct} /></td>
                   <td className="r num" style={{ fontWeight: 800 }}><Monto value={totalAnt} /></td>
                   <td className="r num" style={{ fontWeight: 800, color: difC >= 0 ? "var(--ok)" : "var(--bad)" }}>
                     {`${difC >= 0 ? "+" : "−"}${formatCOP(Math.abs(difC))}`}
