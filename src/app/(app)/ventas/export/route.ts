@@ -1,8 +1,11 @@
-// Exporta a Excel las ventas por mes del año (vs año anterior, dif y % var).
+// Exporta a Excel las ventas por mes del año (vs año anterior, dif y % var),
+// de toda la empresa o de una sede de Fundación Campbell (?sede=).
 import type { NextRequest } from "next/server";
 import { requireUsuario } from "@/server/auth-context";
 import { puede } from "@/lib/rbac/authorize";
-import { ventaMensualDetalle, resumenAnual, aniosConVenta } from "@/lib/negocio/ventas";
+import { ventaMensualDetalle, aniosConVenta } from "@/lib/negocio/ventas";
+import { mesesDeSede } from "@/lib/negocio/ventas-sede";
+import { SEDES_CX } from "@/lib/negocio/sedes-cirugia";
 import { libroDescarga } from "@/lib/xlsx-export";
 
 const MES = ["", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
@@ -15,9 +18,10 @@ export async function GET(req: NextRequest) {
   const anioRaw = Number(req.nextUrl.searchParams.get("anio"));
   const anio = anios.includes(anioRaw) ? anioRaw : anios.length ? anios[anios.length - 1]! : new Date().getFullYear();
 
-  const [act, ant, kpi] = await Promise.all([
-    ventaMensualDetalle(anio), ventaMensualDetalle(anio - 1), resumenAnual(anio),
-  ]);
+  const sede = SEDES_CX.find((s) => s.clave === req.nextUrl.searchParams.get("sede"));
+  const porMes = (a: number) => (sede ? mesesDeSede(a, sede.clave) : ventaMensualDetalle(a));
+  const [act, ant] = await Promise.all([porMes(anio), porMes(anio - 1)]);
+  const totalAct = act.reduce((s, m) => s + m.venta, 0);
   const totalAnt = ant.reduce((s, m) => s + m.venta, 0);
 
   const cuerpo: (string | number)[][] = [];
@@ -27,14 +31,15 @@ export async function GET(req: NextRequest) {
     const dif = m.venta - va;
     cuerpo.push([MES[m.mes]!, m.venta, va, dif, va > 0 ? Number(((dif / va) * 100).toFixed(2)) : ""]);
   }
-  const difT = kpi.venta - totalAnt;
-  cuerpo.push(["TOTAL", kpi.venta, totalAnt, difT, totalAnt > 0 ? Number(((difT / totalAnt) * 100).toFixed(2)) : ""]);
+  const difT = totalAct - totalAnt;
+  cuerpo.push(["TOTAL", totalAct, totalAnt, difT, totalAnt > 0 ? Number(((difT / totalAnt) * 100).toFixed(2)) : ""]);
 
   return libroDescarga({
-    hoja: `Ventas ${anio}`,
+    // Excel admite 31 caracteres en el nombre de la hoja.
+    hoja: `${sede ? sede.nombre : "Ventas"} ${anio}`.slice(0, 31),
     encabezado: ["Mes", `Venta ${anio}`, `Venta ${anio - 1}`, "Dif. $", "% Var."],
     filas: cuerpo,
     anchos: [14, 18, 18, 18, 10],
-    archivo: `ventas-por-mes-${anio}.xlsx`,
+    archivo: `ventas-por-mes-${anio}${sede ? `-${sede.clave}` : ""}.xlsx`,
   });
 }
