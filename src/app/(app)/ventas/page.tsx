@@ -8,6 +8,8 @@ import { formatCOP, formatCOPCorto, formatPorcentaje } from "@/lib/format";
 import { Monto } from "../_components/Monto";
 import { Donut } from "../_components/charts/Donut";
 import { lineasConVenta, ventaPorLinea, nombreLinea, resumenAnual, ventaMensualDetalle, ventaPorCiudad, aniosConVenta, ventaNetaPorDia, clientesConVenta, resumenAnualCliente, ventaMensualDetalleCliente } from "@/lib/negocio/ventas";
+import { hayVentaJoseMejia, mesesDeSede, ventaDeSede } from "@/lib/negocio/ventas-sede";
+import { IPS_CAMPBELL, SEDES_CX } from "@/lib/negocio/sedes-cirugia";
 import { MapaCartera } from "../_components/charts/MapaCartera";
 import { LineasMensuales } from "../_components/charts/LineasMensuales";
 import { FiltroAuto } from "../_components/FiltroAuto";
@@ -18,7 +20,7 @@ const MESES = ["", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio
 const MES_ABBR = ["", "Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
 const CATS = ["var(--cat-1)", "var(--cat-2)", "var(--cat-3)", "var(--cat-4)", "var(--cat-5)", "var(--cat-6)", "var(--cat-7)", "var(--cat-8)"];
 
-export default async function VentasPage({ searchParams }: { searchParams: Promise<{ anio?: string; mes?: string; cliente?: string; linea?: string }> }) {
+export default async function VentasPage({ searchParams }: { searchParams: Promise<{ anio?: string; mes?: string; cliente?: string; linea?: string; sede?: string }> }) {
   await requirePermiso("cxp.view");
   const sp = await searchParams;
 
@@ -35,7 +37,10 @@ export default async function VentasPage({ searchParams }: { searchParams: Promi
 
   // Clientes seleccionados (o [] = todos). El filtro afecta KPIs, tabla, líneas y mapa.
   const clientes = await clientesConVenta(anio);
-  const cliSel = listaDe(sp.cliente, new Set(clientes));
+  // Sede de Fundación Campbell: manda sobre cliente y línea (es una parte de ese cliente).
+  const haySedes = await hayVentaJoseMejia(anio);
+  const sede = haySedes ? SEDES_CX.find((s) => s.clave === sp.sede) : undefined;
+  const cliSel = sede ? [IPS_CAMPBELL] : listaDe(sp.cliente, new Set(clientes));
 
   // Líneas seleccionadas (o [] = todas). La venta por cliente no trae la línea,
   // así que los dos filtros no se combinan: con un cliente elegido manda el cliente.
@@ -43,13 +48,25 @@ export default async function VentasPage({ searchParams }: { searchParams: Promi
   const linSel = cliSel.length ? [] : listaDe(sp.linea, new Set(lineas));
   const filtraLinea = linSel.length > 0;
 
-  const [kpi, mesesAct, mesesAnt, ciudades, porLinea] = await Promise.all([
+  let [kpi, mesesAct, mesesAnt, ciudades, porLinea] = await Promise.all([
     cliSel.length ? resumenAnualCliente(anio, cliSel, mesesFiltro) : resumenAnual(anio, mesesFiltro, linSel),
     cliSel.length ? ventaMensualDetalleCliente(anio, cliSel) : ventaMensualDetalle(anio, linSel),
     cliSel.length ? ventaMensualDetalleCliente(anio - 1, cliSel) : ventaMensualDetalle(anio - 1, linSel),
     ventaPorCiudad(anio, mesesFiltro, cliSel.length ? cliSel : undefined),
     ventaPorLinea(anio, mesesFiltro),
   ]);
+  const vSede = sede ? await ventaDeSede(anio, sede.clave) : null;
+  if (sede && vSede) {
+    mesesAct = vSede.meses;
+    mesesAnt = await mesesDeSede(anio - 1, sede.clave);
+    const delPeriodo = mesesAct.filter((m) => !mesSel || m.mes === mesSel);
+    const venta = delPeriodo.reduce((s, m) => s + m.venta, 0);
+    const costo = delPeriodo.reduce((s, m) => s + m.costo, 0);
+    kpi = { venta, costo, utilidad: venta - costo, margen: venta > 0 ? ((venta - costo) / venta) * 100 : 0 };
+    porLinea = vSede.lineas(mesesFiltro);
+    // Campbell está en una sola ciudad: se conserva y se le pone la venta de la sede.
+    ciudades = ciudades.slice(0, 1).map((c) => ({ ...c, valor: venta, ips: [{ nombre: sede.nombre, valor: venta }] }));
+  }
   const opLineas: OpcionMulti[] = lineas.map((l) => ({ value: l, label: nombreLinea(l) }));
   const totalLineas = porLinea.reduce((s, l) => s + l.valor, 0) || 1;
 
@@ -69,9 +86,10 @@ export default async function VentasPage({ searchParams }: { searchParams: Promi
   const parcial = mesActual >= 1 && mesActual < 12; // año en curso
 
   // Venta neta por día del mes actual (o del mes filtrado), desde VentaDia.
-  // No aplica al filtrar por cliente (VentaDia no tiene desglose por cliente).
+  // No aplica al filtrar por cliente (VentaDia no tiene desglose por cliente); por sede sí.
+  const verDia = !!vSede || !cliSel.length;
   const mesDia = mesSel ?? (mesActual >= 1 ? mesActual : 12);
-  const ventaDiaRaw = cliSel.length ? [] : await ventaNetaPorDia(anio, mesDia);
+  const ventaDiaRaw = vSede ? vSede.dias(mesDia) : cliSel.length ? [] : await ventaNetaPorDia(anio, mesDia);
   let accDia = 0;
   const ventaDia = ventaDiaRaw.map((d) => { accDia += d.valor; return { dia: d.dia, venta: d.valor, acumulado: accDia }; });
   const totalDia = accDia;
@@ -128,7 +146,7 @@ export default async function VentasPage({ searchParams }: { searchParams: Promi
     <>
       <div className="card" style={{ marginBottom: 12 }}>
         <div className="card-body" style={{ paddingBottom: 12, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-          <div className="eyebrow" style={{ fontSize: 15 }}>Informe de Ventas · {mesSel ? `${MESES[mesSel]} ` : ""}{anio}{cliSel.length ? ` · ${cliSel.join(", ")}` : ""}{filtraLinea ? ` · ${linSel.map(nombreLinea).join(", ")}` : ""}</div>
+          <div className="eyebrow" style={{ fontSize: 15 }}>Informe de Ventas · {mesSel ? `${MESES[mesSel]} ` : ""}{anio}{sede ? ` · ${sede.nombre}` : cliSel.length ? ` · ${cliSel.join(", ")}` : ""}{filtraLinea ? ` · ${linSel.map(nombreLinea).join(", ")}` : ""}</div>
           <FiltroAuto className="toolbar">
             <label className="flag" style={{ alignSelf: "center" }}>Año:</label>
             <select name="anio" defaultValue={anio} className="select">
@@ -140,9 +158,16 @@ export default async function VentasPage({ searchParams }: { searchParams: Promi
               {mesesDisponibles.map((m) => <option key={m} value={m}>{MESES[m]}</option>)}
             </select>
             <label className="flag" style={{ alignSelf: "center" }}>Cliente:</label>
-            <MultiSelect name="cliente" options={opClientes} selected={cliSel} placeholder="Todos" ancho={240} />
+            <MultiSelect name="cliente" options={opClientes} selected={sede ? [] : cliSel} placeholder={sede ? "Con sede no aplica" : "Todos"} ancho={240} />
+            {haySedes && <>
+              <label className="flag" style={{ alignSelf: "center" }}>Sede:</label>
+              <select name="sede" defaultValue={sede?.clave ?? ""} className="select" title="Sedes de Fundación Campbell">
+                <option value="">Todas</option>
+                {SEDES_CX.map((s) => <option key={s.clave} value={s.clave}>{s.nombre}</option>)}
+              </select>
+            </>}
             <label className="flag" style={{ alignSelf: "center" }}>Línea:</label>
-            <MultiSelect name="linea" options={opLineas} selected={linSel} placeholder={cliSel.length ? "Todas (con cliente no aplica)" : "Todas"} ancho={240} />
+            <MultiSelect name="linea" options={opLineas} selected={linSel} placeholder={sede ? "Con sede no aplica" : cliSel.length ? "Todas (con cliente no aplica)" : "Todas"} ancho={240} />
             <a href={`/ventas/export?anio=${anio}`} className="btn" title="Descargar ventas por mes en Excel">⬇️ Excel</a>
           </FiltroAuto>
         </div>
@@ -156,7 +181,7 @@ export default async function VentasPage({ searchParams }: { searchParams: Promi
         <div className="kpi kc k-w"><div className="klabel">% Utilidad</div><div className="kval num">{formatPorcentaje(kpi.margen)}</div></div>
       </div>
 
-      <div className={cliSel.length ? "grid" : "grid two"} style={{ marginBottom: 12, alignItems: "stretch" }}>
+      <div className={verDia ? "grid two" : "grid"} style={{ marginBottom: 12, alignItems: "stretch" }}>
         {/* Tabla Mes vs Año Anterior */}
         <div className="card">
           <div className="chart-head">Ventas · Mes vs Año Anterior <span className="hact">{anio} vs {anio - 1}</span></div>
@@ -219,7 +244,7 @@ export default async function VentasPage({ searchParams }: { searchParams: Promi
         </div>
 
         {/* Venta por día del mes actual — no aplica al filtrar por cliente */}
-        {!cliSel.length && (
+        {verDia && (
         <div className="card">
           <div className="chart-head">Venta por día <span className="hact">{MESES[mesDia]} {anio}</span></div>
           <div className="tbl-wrap" style={{ maxHeight: 520, overflowY: "auto" }}>
@@ -269,7 +294,7 @@ export default async function VentasPage({ searchParams }: { searchParams: Promi
             </>
           )}
         </div>
-        {(filtraLinea || cliSel.length > 0) && (
+        {(filtraLinea || (cliSel.length > 0 && !sede)) && (
           <p className="flag" style={{ padding: "8px 14px", margin: 0 }}>
             {filtraLinea ? "El filtro de línea aplica a KPIs, tabla y gráfica mensual; la venta por día y por ciudad no traen la línea. " : ""}
             {cliSel.length > 0 ? "Con un cliente elegido el filtro de línea no aplica (la venta por cliente no trae la línea)." : ""}

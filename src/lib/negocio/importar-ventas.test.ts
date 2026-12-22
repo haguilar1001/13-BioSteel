@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   limpiarMonto, parseFechaMDY, cantidadesSospechosas,
   normalizaBodega, mapaInstalacionPorBodega, resolverInstalacion,
-  agregarVentas, type FilaVenta,
+  agregarVentas, construirNanMeses, type FilaVenta,
 } from "./importar-ventas";
 
 describe("limpiarMonto (ventas)", () => {
@@ -170,5 +170,28 @@ describe("mapaInstalacionPorBodega + resolverInstalacion", () => {
 
   it("bodega vacía vuelve null", () => {
     assert.equal(resolverInstalacion("", mapa), null);
+  });
+});
+
+describe("agregarVentas por partes (sedes de Campbell)", () => {
+  const f = (o: Partial<FilaVenta>): FilaVenta => ({
+    nro: "FET-1", tipo: "FET", aprobada: true, ms: Date.UTC(2026, 10, 20), anio: 2026, mes: 11,
+    ips: "CAMPBELL", suc: "FUNDACION CAMPBELL SOAT", bod: "", notas: "", conv: "LA PREVISORA", proc: "",
+    linea: "2002 - TRAUMA", subtotal: 1000, costo: 100, cliente: "FUNDACION CAMPBELL", nit: null,
+    marca: "M", referencia: "R", cantidad: 1, lista: "", ...o,
+  });
+  const params = [{ ips: "CAMPBELL", concepto: "MOS", pct: 0.45, ini: 0, fin: Date.UTC(2099, 0, 1) }];
+  const neto = (a: ReturnType<typeof agregarVentas>) => a.porCliente.reduce((s, c) => s + c.valor, 0);
+
+  it("las partes suman el total aunque la devolución quede fuera de la parte", () => {
+    const parteA = [f({}), f({ nro: "FET-2", suc: "SOLEDAD JOSE MEJIA" })];
+    // Devolución de otro mes: anula el descuento de FET-2 pero vive en la otra parte.
+    const parteB = [f({ nro: "NAN-1", tipo: "NAN", fbd: "FET-2", subtotal: -200, ms: Date.UTC(2026, 11, 1), mes: 12 })];
+    const todas = [...parteA, ...parteB];
+    const nan = construirNanMeses(todas);
+    const total = neto(agregarVentas(todas, params, new Set()));
+    const partes = neto(agregarVentas(parteA, params, new Set(), new Map(), nan)) + neto(agregarVentas(parteB, params, new Set(), new Map(), nan));
+    assert.equal(total, 550 + 1000 - 200);
+    assert.equal(partes, total);
   });
 });
