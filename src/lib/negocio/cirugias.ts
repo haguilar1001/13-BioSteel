@@ -7,8 +7,9 @@
 import "server-only";
 import { prisma } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
+import { IPS_CAMPBELL, SEDES_CX, whereSede, type SedeCx } from "./sedes-cirugia";
 
-export interface FiltroCx { anio: number; mes?: number[]; dia?: number; ciudad?: string[]; grupo?: string[]; asesor?: string[] }
+export interface FiltroCx { anio: number; mes?: number[]; dia?: number; ciudad?: string[]; grupo?: string[]; asesor?: string[]; sede?: SedeCx[] }
 
 export const MES_CORTO = ["", "Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
 export const MES_LARGO = ["", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
@@ -22,6 +23,7 @@ function where(f: FiltroCx): Prisma.CirugiaWhereInput {
     ...(f.ciudad?.length ? { ciudad: { in: f.ciudad } } : {}),
     ...(f.grupo?.length ? { grupo: { in: f.grupo } } : {}),
     ...(f.asesor?.length ? { asesor: { in: f.asesor } } : {}),
+    ...(f.sede?.length ? { OR: f.sede.map(whereSede) } : {}),
   };
 }
 
@@ -116,6 +118,20 @@ export async function cirugiasPorIps(f: FiltroCx): Promise<FilaIpsCx[]> {
   return tot.map((x) => ({ ips: x.ips, ciudad: x.ciudad, grupo: x.grupo, total: x._count._all, sinSoporte: sinMap.get(x.ips) ?? 0 }))
     .sort((a, b) => b.total - a.total);
 }
+export interface FilaSedeCx { clave: SedeCx; nombre: string; total: number; sinSoporte: number }
+/** Desglose por sede de Fundación Campbell; suma lo mismo que su fila por IPS.
+ *  Vacío si en el período no hubo cirugías en José Mejía (no hay qué separar). */
+export async function sedesCampbell(f: FiltroCx): Promise<FilaSedeCx[]> {
+  const filas = await Promise.all(SEDES_CX.map(async ({ clave, nombre }) => {
+    const w: Prisma.CirugiaWhereInput = { AND: [where(f), { ips: IPS_CAMPBELL }, whereSede(clave)] };
+    const [total, sinSoporte] = await Promise.all([
+      prisma.cirugia.count({ where: w }),
+      prisma.cirugia.count({ where: { AND: [w, { sinSoporte: true }] } }),
+    ]);
+    return { clave, nombre, total, sinSoporte };
+  }));
+  return filas.some((x) => x.clave === "jose-mejia" && x.total > 0) ? filas.filter((x) => x.total > 0) : [];
+}
 export async function cirugiasPorGrupo(f: FiltroCx): Promise<FilaConteo[]> {
   const g = await prisma.cirugia.groupBy({ by: ["grupo"], where: where(f), _count: { _all: true } });
   return g.map((x) => ({ nombre: x.grupo ?? "(sin grupo)", total: x._count._all })).sort((a, b) => b.total - a.total);
@@ -125,16 +141,18 @@ export async function cirugiasPorCiudad(f: FiltroCx): Promise<FilaConteo[]> {
   return g.map((x) => ({ nombre: x.ciudad ?? "(sin ciudad)", total: x._count._all })).sort((a, b) => b.total - a.total);
 }
 
-export interface CatalogosCx { ciudades: string[]; grupos: string[]; asesores: string[] }
+export interface CatalogosCx { ciudades: string[]; grupos: string[]; asesores: string[]; haySedes: boolean }
 export async function catalogosCx(anio: number): Promise<CatalogosCx> {
-  const [c, g, a] = await Promise.all([
+  const [c, g, a, joseMejia] = await Promise.all([
     prisma.cirugia.groupBy({ by: ["ciudad"], where: { anio, ciudad: { not: null } }, orderBy: { ciudad: "asc" } }),
     prisma.cirugia.groupBy({ by: ["grupo"], where: { anio, grupo: { not: null } }, orderBy: { grupo: "asc" } }),
     prisma.cirugia.groupBy({ by: ["asesor"], where: { anio, sinSoporte: false }, orderBy: { asesor: "asc" } }),
+    prisma.cirugia.count({ where: { anio, ...whereSede("jose-mejia") } }),
   ]);
   return {
     ciudades: c.map((x) => x.ciudad!).filter(Boolean),
     grupos: g.map((x) => x.grupo!).filter(Boolean),
     asesores: a.map((x) => x.asesor).filter(Boolean),
+    haySedes: joseMejia > 0,
   };
 }
