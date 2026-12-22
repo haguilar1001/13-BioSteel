@@ -3,6 +3,7 @@
 // Replica el informe Power BI (Cirugías, Prom Día, Prom Mes, Prom por médico,
 // Asesores vs Sin Soporte) con el diseño nativo del app.
 // ==========================================================
+import { Fragment } from "react";
 import { requirePermiso } from "@/server/auth-context";
 import { formatNumero } from "@/lib/format";
 import { FiltroAuto } from "../../_components/FiltroAuto";
@@ -12,9 +13,10 @@ import { LineasMensuales } from "../../_components/charts/LineasMensuales";
 import {
   aniosConCirugias, mesesConCirugias, diasConCirugias, catalogosCx,
   resumenCx, cirugiasPorMes, cirugiasPorAsesor, promedioDiaAsesor, cirugiasPorMedico,
-  cirugiasPorIps, cirugiasPorCiudad, cirugiasPorGrupo,
+  cirugiasPorIps, sedesCampbell, cirugiasPorCiudad, cirugiasPorGrupo,
   MES_CORTO, MES_LARGO, type FiltroCx,
 } from "@/lib/negocio/cirugias";
+import { IPS_CAMPBELL, SEDES_CX, type SedeCx } from "@/lib/negocio/sedes-cirugia";
 
 const nInt = (v: number) => formatNumero(Math.round(v));
 const n1 = (v: number) => v.toFixed(1).replace(".", ",");
@@ -42,7 +44,7 @@ function Ranking({ filas, tope = 15, color = "var(--brand)", formato = nInt }: {
 
 export default async function CirugiasPage({
   searchParams,
-}: { searchParams: Promise<{ anio?: string; mes?: string; dia?: string; ciudad?: string; grupo?: string; asesor?: string }> }) {
+}: { searchParams: Promise<{ anio?: string; mes?: string; dia?: string; ciudad?: string; sede?: string; grupo?: string; asesor?: string }> }) {
   await requirePermiso("cxp.view");
   const sp = await searchParams;
 
@@ -67,11 +69,12 @@ export default async function CirugiasPage({
   const ciudad = listaDe(sp.ciudad, new Set(cat.ciudades));
   const grupo = listaDe(sp.grupo, new Set(cat.grupos));
   const asesor = listaDe(sp.asesor, new Set(cat.asesores));
-  const f: FiltroCx = { anio, mes, dia, ciudad, grupo, asesor };
+  const sede = cat.haySedes ? listaDe(sp.sede, new Set<string>(SEDES_CX.map((s) => s.clave))) as SedeCx[] : [];
+  const f: FiltroCx = { anio, mes, dia, ciudad, grupo, asesor, sede };
 
-  const [resumen, porMes, porAsesor, promAsesor, porIps, porCiudad, porGrupo, porMedico] = await Promise.all([
+  const [resumen, porMes, porAsesor, promAsesor, porIps, porCiudad, porGrupo, porMedico, sedes] = await Promise.all([
     resumenCx(f), cirugiasPorMes(f), cirugiasPorAsesor(f), promedioDiaAsesor(f), cirugiasPorIps(f),
-    cirugiasPorCiudad(f), cirugiasPorGrupo(f), cirugiasPorMedico(f),
+    cirugiasPorCiudad(f), cirugiasPorGrupo(f), cirugiasPorMedico(f), sedesCampbell(f),
   ]);
 
   const etiqueta = mesUnico ? `${dia ? `${dia} de ` : ""}${MES_LARGO[mesUnico]} ${anio}`
@@ -108,11 +111,15 @@ export default async function CirugiasPage({
             </select>
             <label className="flag" style={{ alignSelf: "center" }}>Ciudad:</label>
             <MultiSelect name="ciudad" options={opCiudades} selected={ciudad} placeholder="Todas" />
+            {cat.haySedes && <>
+              <label className="flag" style={{ alignSelf: "center" }}>Sede:</label>
+              <MultiSelect name="sede" options={SEDES_CX.map((s) => ({ value: s.clave, label: s.nombre }))} selected={sede} placeholder="Todas" ancho={220} />
+            </>}
             <label className="flag" style={{ alignSelf: "center" }}>Grupo:</label>
             <MultiSelect name="grupo" options={opGrupos} selected={grupo} placeholder="Todos" />
             <label className="flag" style={{ alignSelf: "center" }}>Asesor:</label>
             <MultiSelect name="asesor" options={opAsesores} selected={asesor} placeholder="Todos" ancho={220} />
-            {(mes.length || ciudad.length || grupo.length || asesor.length)
+            {(mes.length || ciudad.length || sede.length || grupo.length || asesor.length)
               ? <a href={`/asistencia/cirugias?anio=${anio}`} className="btn">Limpiar</a>
               : null}
           </FiltroAuto>
@@ -211,7 +218,8 @@ export default async function CirugiasPage({
               {porIps.map((x) => {
                 const cob = x.total ? (x.total - x.sinSoporte) / x.total : 0;
                 return (
-                  <tr key={x.ips}>
+                  <Fragment key={`${x.ips}|${x.ciudad}|${x.grupo}`}>
+                  <tr>
                     <td style={{ fontWeight: 600, whiteSpace: "normal" }}>{x.ips}</td>
                     <td className="flag">{x.ciudad ?? "—"}</td>
                     <td className="flag">{x.grupo ?? "—"}</td>
@@ -219,6 +227,20 @@ export default async function CirugiasPage({
                     <td className="r num flag">{nInt(x.total - x.sinSoporte)}</td>
                     <td className="r num" style={{ color: cob >= 0.7 ? "var(--ok)" : cob >= 0.5 ? undefined : "var(--bad)", fontWeight: 600 }}>{pct1(cob)}</td>
                   </tr>
+                  {x.ips === IPS_CAMPBELL && sedes.map((s) => {
+                    const cs = (s.total - s.sinSoporte) / s.total;
+                    return (
+                      <tr key={s.clave}>
+                        <td className="flag" style={{ paddingLeft: 28, whiteSpace: "normal" }}>↳ {s.nombre}</td>
+                        <td className="flag">{x.ciudad ?? "—"}</td>
+                        <td className="flag">{x.grupo ?? "—"}</td>
+                        <td className="r num">{nInt(s.total)}</td>
+                        <td className="r num flag">{nInt(s.total - s.sinSoporte)}</td>
+                        <td className="r num" style={{ color: cs >= 0.7 ? "var(--ok)" : cs >= 0.5 ? undefined : "var(--bad)" }}>{pct1(cs)}</td>
+                      </tr>
+                    );
+                  })}
+                  </Fragment>
                 );
               })}
             </tbody>
