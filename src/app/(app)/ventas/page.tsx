@@ -168,7 +168,7 @@ export default async function VentasPage({ searchParams }: { searchParams: Promi
             </>}
             <label className="flag" style={{ alignSelf: "center" }}>Línea:</label>
             <MultiSelect name="linea" options={opLineas} selected={linSel} placeholder={sede ? "Con sede no aplica" : cliSel.length ? "Todas (con cliente no aplica)" : "Todas"} ancho={240} />
-            <a href={`/ventas/export?anio=${anio}`} className="btn" title="Descargar ventas por mes en Excel">⬇️ Excel</a>
+            <a href={`/ventas/export?anio=${anio}${sede ? `&sede=${sede.clave}` : ""}`} className="btn" title={`Descargar ventas por mes en Excel${sede ? ` · ${sede.nombre}` : ""}`}>⬇️ Excel</a>
           </FiltroAuto>
         </div>
       </div>
