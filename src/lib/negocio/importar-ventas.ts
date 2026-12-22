@@ -279,7 +279,7 @@ export interface AgregadosVenta {
 }
 
 /** Construye el mapa de NAN vinculadas (FET → meses de sus NAN). */
-function construirNanMeses(filas: FilaVenta[]): Map<string, Set<string>> {
+export function construirNanMeses(filas: { tipo: string; fbd?: string | null; anio: number; mes: number }[]): Map<string, Set<string>> {
   const m = new Map<string, Set<string>>();
   for (const r of filas) {
     if (r.tipo !== "NAN" || !r.fbd || r.fbd === "0") continue;
@@ -300,8 +300,10 @@ function construirNanMeses(filas: FilaVenta[]): Map<string, Set<string>> {
 export function agregarVentas(
   filas: FilaVenta[], params: ParamNC[], excluidos: Set<string>,
   mapaInstalacion: Map<string, number> = new Map(),
+  /** Si `filas` es solo una parte de las ventas, el mapa de NAN del total. */
+  nanMeses: Map<string, Set<string>> = construirNanMeses(filas),
 ): AgregadosVenta {
-  const ctx: CtxNC = { params, nanMeses: construirNanMeses(filas), excluidos };
+  const ctx: CtxNC = { params, nanMeses, excluidos };
   const porLinea = new Map<string, FilaLineaAgg>();
   const porCliente = new Map<string, FilaClienteAgg>();
   const porMarca = new Map<string, FilaMarcaAgg>();
